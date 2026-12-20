@@ -12,6 +12,7 @@ from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
 from email.utils import make_msgid, parseaddr
+from pathlib import Path
 
 from quotes import quote
 from sources import init, snapshot
@@ -110,13 +111,22 @@ def response(account, buyer, subject, key, body, source):
     return msg
 
 
+def supplier(path=None):
+    if path is None:
+        path = Path(__file__).with_name(".env.supplier")
+    if path.exists():
+        return address(path.read_text(encoding="utf-8-sig"))
+    return address(input("Тестовый Gmail поставщика: "))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", choices=["onec", "excel", "bitrix", "export"], default="onec")
     parser.add_argument("--send-once", action="store_true", help="Разрешить один тестовый ответ")
     args = parser.parse_args()
     init()
-    account = address(input("Тестовый Gmail поставщика: "))
+    account = supplier()
+    print(f"Ящик для входящих и ответов: {account}")
     buyer = address(input("Ваш второй Gmail покупателя: "))
     if buyer.replace(".", "") == account.replace(".", ""):
         raise ValueError

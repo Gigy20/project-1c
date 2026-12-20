@@ -137,6 +137,19 @@ class Gmail(unittest.TestCase):
             self.assertIsNone(self.read())
             del self.m[field]
 
+    def test_supplier(self):
+        from gmail_test import supplier
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / ".env.supplier"
+            with patch("builtins.input", return_value=self.account):
+                self.assertEqual(supplier(path), self.account)
+            path.write_text(self.account + "\n")
+            self.assertEqual(supplier(path), self.account)
+            path.write_text("invalid")
+            with self.assertRaises(ValueError):
+                supplier(path)
+
     def test_gmail_offline(self):
         box = MagicMock()
         box.select.return_value = ("OK", [])
@@ -144,7 +157,8 @@ class Gmail(unittest.TestCase):
         box.uid.side_effect = [("OK", [b"41 42"]), ("OK", [(b"", self.m.as_bytes())])]
         with (
             patch("sys.argv", ["gmail_test.py", "--send-once"]),
-            patch("builtins.input", side_effect=[self.account, self.buyer, "ДА"]),
+            patch("gmail_test.supplier", return_value=self.account),
+            patch("builtins.input", side_effect=[self.buyer, "ДА"]),
             patch("getpass.getpass", return_value="test"),
             patch("secrets.token_hex", return_value="123"),
             patch("imaplib.IMAP4_SSL") as imap,
@@ -156,5 +170,11 @@ class Gmail(unittest.TestCase):
             imap.return_value.__enter__.return_value = box
             main()
             sendmail = smtp.return_value.__enter__.return_value.send_message
+            box.login.assert_called_once_with(self.account, "test")
+            smtp.return_value.__enter__.return_value.login.assert_called_once_with(
+                self.account, "test"
+            )
             sendmail.assert_called_once()
+            self.assertEqual(sendmail.call_args.args[0]["From"], self.account)
+            self.assertEqual(sendmail.call_args.kwargs["from_addr"], self.account)
             self.assertEqual(sendmail.call_args.kwargs["to_addrs"], [self.buyer])
