@@ -1,4 +1,4 @@
-"""Одноразовый тест двух собственных ящиков Gmail. Включается только вручную."""
+"""Одноразовый тест ответа с Gmail на письмо с любого домена. Включается только вручную."""
 
 import argparse
 import getpass
@@ -11,7 +11,7 @@ import time
 from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
-from email.utils import make_msgid, parseaddr
+from email.utils import make_msgid
 from pathlib import Path
 
 from quotes import quote
@@ -25,7 +25,32 @@ def address(value):
     return value
 
 
-def extract(raw, account, buyer, subject):
+def sender(msg, account):
+    for key in ("From", "To"):
+        if len(msg.get_all(key, [])) != 1 or msg[key].defects or len(msg[key].addresses) != 1:
+            return None
+    if msg["To"].addresses[0].addr_spec.lower() != account:
+        return None
+    origin = msg["From"].addresses[0]
+    domain = origin.domain.lower()
+    local = origin.username
+    if not origin.addr_spec.isascii() or not local or "." not in domain:
+        return None
+    if domain in ("gmail.com", "googlemail.com") and local.lower().split("+")[0].replace(
+        ".", ""
+    ) == account.split("@")[0].replace(".", ""):
+        return None
+    if len(msg.get_all("Authentication-Results", [])) != 1:
+        return None
+    auth = " ".join(str(msg["Authentication-Results"]).lower().split())
+    if not auth.startswith("mx.google.com;") or not re.search(
+        rf";\s*dmarc=pass\b[^;]*\bheader\.from={re.escape(domain)}(?=\s|;|$)", auth
+    ):
+        return None
+    return origin.addr_spec
+
+
+def extract(raw, account, subject):
     msg = BytesParser(policy=policy.default).parsebytes(raw)
     if msg.defects or any(
         k in msg
@@ -41,20 +66,10 @@ def extract(raw, account, buyer, subject):
         )
     ):
         return None
-    for key, expected in (("From", buyer), ("To", account)):
-        if (
-            len(msg.get_all(key, [])) != 1
-            or len(msg[key].addresses) != 1
-            or parseaddr(str(msg[key]))[1].lower() != expected
-        ):
-            return None
-    if msg.get_all("Subject", []) != [subject] or len(msg.get_all("Message-ID", [])) != 1:
+    buyer = sender(msg, account)
+    if not buyer:
         return None
-    auth = " ".join(str(msg.get("Authentication-Results", "")).lower().split())
-    if not (
-        auth.startswith("mx.google.com;")
-        and re.search(r"\bdmarc=pass\b[^;]*\bheader\.from=gmail\.com(?:\s|;|$)", auth)
-    ):
+    if msg.get_all("Subject", []) != [subject] or len(msg.get_all("Message-ID", [])) != 1:
         return None
     if any(p.get_filename() or p.is_attachment() for p in msg.walk()):
         return None
@@ -65,19 +80,20 @@ def extract(raw, account, buyer, subject):
     key = str(msg["Message-ID"])
     if not re.fullmatch(r"<[^<>\s]{1,200}>", key) or not 1 <= len(body) <= 3000:
         return None
-    return key, body
+    return buyer, key, body
 
 
-def wait_for_mail(box, account, buyer, subject):
+def wait_for_mail(box, account, subject):
     if box.select("INBOX", readonly=True)[0] != "OK":
         raise RuntimeError
     start = int(box.response("UIDNEXT")[1][0])
-    print(f"Отправьте новое письмо с {buyer} на {account}. Тема ровно такая: {subject}", flush=True)
+    print(
+        f"Отправьте новое письмо с другого адреса на {account}. Тема ровно такая: {subject}",
+        flush=True,
+    )
     until = time.monotonic() + 600
     while time.monotonic() < until:
-        code, ids = box.uid(
-            "search", None, f'UID {start}:* FROM "{buyer}" SUBJECT "{subject}" SMALLER 65536'
-        )
+        code, ids = box.uid("search", None, f'UID {start}:* SUBJECT "{subject}" SMALLER 65536')
         if code != "OK":
             raise RuntimeError
         for uid in ids[0].split():
@@ -86,7 +102,7 @@ def wait_for_mail(box, account, buyer, subject):
             code, data = box.uid("fetch", uid.decode(), "(BODY.PEEK[])")
             if code != "OK" or not data or not isinstance(data[0], tuple):
                 raise RuntimeError
-            result = extract(data[0][1], account, buyer, subject)
+            result = extract(data[0][1], account, subject)
             if result:
                 return result
             start = int(uid) + 1
@@ -127,21 +143,25 @@ def main():
     init()
     account = supplier()
     print(f"Ящик для входящих и ответов: {account}")
-    buyer = address(input("Ваш второй Gmail покупателя: "))
-    if buyer.replace(".", "") == account.replace(".", ""):
-        raise ValueError
     subject = "TEST-" + secrets.token_hex(6)
-    if args.send_once and input(f"Разрешить один ответ на {buyer}? Введите ДА: ") != "ДА":
+    if (
+        args.send_once
+        and input(
+            f"Разрешить один ответ с {account} отправителю письма с тестовой темой? Введите ДА: "
+        )
+        != "ДА"
+    ):
         return
     password = getpass.getpass("Пароль приложения поставщика (скрыт): ").replace(" ", "")
     ctx = ssl.create_default_context()
     with imaplib.IMAP4_SSL("imap.gmail.com", 993, ssl_context=ctx, timeout=20) as box:
         box.login(account, password)
-        result = wait_for_mail(box, account, buyer, subject)
+        result = wait_for_mail(box, account, subject)
     if result is None:
         print("За 10 минут подходящих писем не найдено.")
         return
-    msg = response(account, buyer, subject, *result, args.source)
+    buyer, key, body = result
+    msg = response(account, buyer, subject, key, body, args.source)
     if not args.send_once:
         print("Только просмотр. Отправки нет.\n", msg.get_content())
         return

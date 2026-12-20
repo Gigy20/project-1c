@@ -128,14 +128,28 @@ class Gmail(unittest.TestCase):
         self.m = m
 
     def read(self):
-        return extract(self.m.as_bytes(), self.account, self.buyer, "TEST-123")
+        return extract(self.m.as_bytes(), self.account, "TEST-123")
 
     def test_allowed(self):
-        self.assertEqual(self.read(), ("<123@gmail.com>", ORDER))
+        self.assertEqual(self.read(), (self.buyer, "<123@gmail.com>", ORDER))
         with patch("gmail_test.snapshot", return_value=[]):
             out = response(self.account, self.buyer, "TEST-123", "<123@gmail.com>", ORDER, "onec")
             self.assertEqual(out["To"], self.buyer)
             self.assertEqual(out["Auto-Submitted"], "auto-replied")
+
+    def test_domains(self):
+        for domain in ("mail.ru", "yandex.ru", "outlook.com", "office.example.org", "internet.ru"):
+            buyer = f"order+1@{domain}"
+            self.m.replace_header("From", f"Customer <{buyer}>")
+            self.m.replace_header(
+                "Authentication-Results", f"mx.google.com; dmarc=pass header.from={domain}"
+            )
+            self.assertEqual(self.read(), (buyer, "<123@gmail.com>", ORDER))
+        self.m.replace_header("From", "vendor.test+alias@gmail.com")
+        self.m.replace_header(
+            "Authentication-Results", "mx.google.com; dmarc=pass header.from=gmail.com"
+        )
+        self.assertIsNone(self.read())
 
     def test_bad(self):
         for field in ("Subject", "Authentication-Results", "From", "To"):
@@ -162,6 +176,11 @@ class Gmail(unittest.TestCase):
                 supplier(path)
 
     def test_gmail_offline(self):
+        self.buyer = "buyer@company.example"
+        self.m.replace_header("From", self.buyer)
+        self.m.replace_header(
+            "Authentication-Results", "mx.google.com; dmarc=pass header.from=company.example"
+        )
         box = MagicMock()
         box.select.return_value = ("OK", [])
         box.response.return_value = ("UIDNEXT", [b"42"])
@@ -169,7 +188,7 @@ class Gmail(unittest.TestCase):
         with (
             patch("sys.argv", ["gmail_test.py", "--send-once"]),
             patch("gmail_test.supplier", return_value=self.account),
-            patch("builtins.input", side_effect=[self.buyer, "ДА"]),
+            patch("builtins.input", side_effect=["ДА"]),
             patch("getpass.getpass", return_value="test"),
             patch("secrets.token_hex", return_value="123"),
             patch("imaplib.IMAP4_SSL") as imap,
