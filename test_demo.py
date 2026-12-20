@@ -40,6 +40,17 @@ class Demo(unittest.TestCase):
         self.assertEqual(res["total"], 890000)
         self.assertEqual(len(res["lines"]), 1)
 
+    def test_confirm_specs(self):
+        text = "Здравствуйте, нужен медный провод шестимиллиметровый, трёхканальный, 20 метров. Что есть в наличии?"
+        result = quote(text, self.items)
+        self.assertEqual(
+            result["answer"],
+            "Здравствуйте! Правильно понимаю, вам нужен трёхжильный медный кабель сечением 6 мм² и длиной 20 м?",
+        )
+        self.assertEqual(result["total"], 0)
+        self.assertEqual(result["lines"], [])
+        self.assertNotIn("медный", quote(text.replace("медный ", ""), self.items)["answer"])
+
     def test_uncertain(self):
         for text in [
             "Нужен кабель",

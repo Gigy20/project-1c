@@ -52,13 +52,32 @@ def parse(body, items):
     return [(catalog[k], v, k in single) for k, v in counts.items()]
 
 
+def clarification(body):
+    text = " ".join(body.lower().replace("ё", "е").split())
+    match = re.fullmatch(
+        r"(?:(?:здравствуйте|добрый день)[!, .]+)?(?:мне )?(?:нужен )?"
+        r"(?P<copper>медный )?(?:провод|кабель) "
+        r"(?:шестимиллиметровый|6 *мм[²2]?)[, ]+трех(?:канальный|жильный)[, ]+"
+        r"(?P<length>[1-9][0-9]{0,5}) *(?:м|метр(?:а|ов)?)[.?! ]*"
+        r"(?:что есть в наличии\?)?",
+        text,
+    )
+    if match:
+        material = match["copper"] or ""
+        return (
+            f"Здравствуйте! Правильно понимаю, вам нужен трёхжильный {material}кабель "
+            f"сечением 6 мм² и длиной {match['length']} м?"
+        )
+    return "Уточните марку, число жил, сечение и метраж каждой позиции. Например, ВВГнг 3×2,5 — 150 м. Укажите каждый товар с новой строки."
+
+
 def quote(body, items):
     order = parse(body, items)
     if not order:
         return dict(
             lines=[],
             total=0,
-            answer="Уточните марку, число жил, сечение и метраж каждой позиции. Например, ВВГнг 3×2,5 — 150 м. Укажите каждый товар с новой строки.",
+            answer=clarification(body),
             status="Нужно уточнение",
         )
     lines = []
