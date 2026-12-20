@@ -15,6 +15,7 @@ from pathlib import Path
 
 from quotes import quote
 from sources import SnapshotAgeError, init, snapshot
+from spam_review import SpamReview
 
 
 def address(value):
@@ -87,30 +88,40 @@ def extract(raw, account):
     return buyer, subject, key, body
 
 
-def wait_for_mail(box, account):
+def inbox(box):
     if box.select("INBOX", readonly=True)[0] != "OK":
         raise RuntimeError
+    return int(box.response("UIDVALIDITY")[1][0])
+
+
+def wait_for_mail(box, account):
+    validity = inbox(box)
+    review = SpamReview(account, sender)
     start = int(box.response("UIDNEXT")[1][0])
     print(
-        f"Отправьте новое письмо с другого адреса на {account}. Тема любая, можно оставить пустой.",
+        f"Отправьте новое письмо с другого адреса на {account}. Тема любая, можно оставить пустой. Проверяю также «Спам» за сутки.",
         flush=True,
     )
     until = time.monotonic() + 600
     while time.monotonic() < until:
+        review.check(box)
+        # Даже после сбоя проверки спама читаем заявки только из заново открытых входящих.
+        if inbox(box) != validity:
+            raise RuntimeError
         code, ids = box.uid("search", None, f"UID {start}:* SMALLER 65536")
         if code != "OK":
             raise RuntimeError
-        for uid in ids[0].split():
-            if int(uid) < start:
+        for uid in sorted(map(int, ids[0].split())):
+            if uid < start:
                 continue
-            code, data = box.uid("fetch", uid.decode(), "(BODY.PEEK[])")
+            code, data = box.uid("fetch", str(uid), "(X-GM-THRID X-GM-MSGID BODY.PEEK[])")
             if code != "OK" or not data or not isinstance(data[0], tuple):
                 raise RuntimeError
             result = extract(data[0][1], account)
             if result:
                 return result
-            print("Письмо пропущено. Проверьте отправителя, формат и результат DMARC.")
-            start = int(uid) + 1
+            review.review(data[0][1], data[0][0], "inbox")
+            start = uid + 1
         time.sleep(10)
     return None
 

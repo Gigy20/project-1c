@@ -295,6 +295,7 @@ class Gmail(unittest.TestCase):
             "Authentication-Results", "mx.google.com; dmarc=pass header.from=company.example"
         )
         box = MagicMock()
+        box.list.return_value = ("OK", [])
         box.select.return_value = ("OK", [])
         box.response.return_value = ("UIDNEXT", [b"42"])
         del self.m["Subject"]
