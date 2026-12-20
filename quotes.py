@@ -1,0 +1,97 @@
+"""Строгий разбор поддерживаемых строк. Сомнительную заявку не оцениваем."""
+
+import re
+from collections import Counter
+
+
+def normal(s):
+    return re.sub(r"\s+", "", s.lower().replace("×", "х").replace("x", "х").replace(".", ","))
+
+
+def money(value):
+    rub, kop = divmod(value, 100)
+    return f"{rub:,}".replace(",", " ") + (f",{kop:02}" if kop else "") + " ₽"
+
+
+def parse(body, items):
+    catalog = {normal(item.name): item for item in items}
+    if len(catalog) != len(items):
+        raise ValueError
+    counts = Counter()
+    single = set()
+    body = re.sub(r"(?<=\d)\s*метр(?:а|ов)?\b", " м", body, flags=re.I)
+    body = re.sub(r"(?<=[.!?])\s+(?=[А-Яа-я])", "\n", body)
+    for line in re.split(r"[;\n]|(?<=м),\s*|(?<=м)\s+и\s+", body, flags=re.I):
+        line = re.sub(
+            r"^(?:(?:здравствуйте|добрый день|нужен|нужно|кабель|прошу рассчитать|интересует|спасибо)[!,. :]*\s*)+",
+            "",
+            line.strip(),
+            flags=re.I,
+        )
+        if not line or re.fullmatch(
+            r"(?:сколько стоит|сколько будет стоить|можно сегодня забрать|что в наличии)\?",
+            line,
+            re.I,
+        ):
+            continue
+        match = re.fullmatch(
+            r"(.+?)\s*(?:[—–:-]\s*|\s+)([1-9]\d{0,5})\s*(?:м|метр(?:а|ов)?)(?:\s+(одним (?:куском|отрезком)|целиком))?[.! ]*",
+            line,
+            re.I,
+        )
+        if not match:
+            return None
+        code = normal(match[1])
+        if code not in catalog or code in single or (match[3] and counts[code]):
+            return None
+        counts[code] += int(match[2])
+        if match[3]:
+            single.add(code)
+    if not counts or len(counts) > 30:
+        return None
+    return [(catalog[k], v, k in single) for k, v in counts.items()]
+
+
+def quote(body, items):
+    order = parse(body, items)
+    if not order:
+        return dict(
+            lines=[],
+            total=0,
+            answer="Уточните марку, число жил, сечение и метраж каждой позиции. Например, ВВГнг 3×2,5 — 150 м. Укажите каждый товар с новой строки.",
+            status="Нужно уточнение",
+        )
+    lines = []
+    text = ["Здравствуйте! Предварительный расчёт по вашей заявке.", ""]
+    for item, want, single in order:
+        qty = min(want, item.free)
+        if single and (item.longest is None or item.longest < want):
+            qty = 0
+            detail = "Цельный отрезок не подтверждён. Уточните у менеджера."
+        elif not qty:
+            detail = "Нет в наличии. Срок уточните у менеджера."
+        else:
+            detail = (
+                f"Доступно {qty} из {want} м по {money(item.price)}/м — {money(qty * item.price)}."
+            )
+            if qty < want:
+                detail += f" Срок поставки остальных {want - qty} м уточните у менеджера."
+        lines.append(
+            dict(name=item.name, want=want, qty=qty, price=item.price, cost=qty * item.price)
+        )
+        text.append(f"{item.name} ({want} м) — {detail}")
+    total = sum(row["cost"] for row in lines)
+    if total:
+        text.extend(
+            [
+                "",
+                f"Итого за доступный объём — {money(total)}.",
+                "Товар не зарезервирован. Перед поездкой подтвердите выдачу у менеджера.",
+            ]
+        )
+    return dict(
+        lines=lines,
+        total=total,
+        answer="\n".join(text),
+        status="Расчёт готов" if total else "Нет подтверждённого объёма",
+    )

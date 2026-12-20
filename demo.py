@@ -1,0 +1,159 @@
+"""Локальная почта и веб-страница. Внешних получателей нет."""
+
+import asyncio
+import json
+import smtplib
+import sqlite3
+from contextlib import asynccontextmanager
+from email import policy
+from email.message import EmailMessage
+from email.parser import BytesParser
+from email.utils import make_msgid
+from pathlib import Path
+from typing import Literal
+
+import uvicorn
+from aiosmtpd.controller import Controller
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from quotes import quote
+from sources import ROOT, init, snapshot
+
+BUYER = "buyer@example.test"
+SALES = "sales@example.test"
+Source = Literal["onec", "excel", "bitrix", "export"]
+HOST = "127.0.0.1"
+
+
+def send(port, sender, to, body, key, source):
+    msg = EmailMessage()
+    msg["From"] = sender
+    msg["To"] = to
+    msg["Subject"] = "Заявка" if sender == BUYER else "Re: Заявка"
+    msg["Message-ID"] = key if sender == BUYER else make_msgid(domain="example.test")
+    msg["X-Demo-Source"] = source
+    if sender == SALES:
+        msg["In-Reply-To"] = key
+    msg.set_content(body)
+    with smtplib.SMTP(HOST, port, timeout=8) as smtp:
+        smtp.send_message(msg)
+
+
+class Mail:
+    def __init__(self, folder, port):
+        self.folder = folder
+        self.port = port
+        self.db = folder / "demo.db"
+
+    def receive(self, msg, body):
+        key = str(msg["Message-ID"])
+        source = str(msg.get("X-Demo-Source", "onec"))
+        if not msg["Message-ID"] or len(key) > 200 or len(body) > 3000 or not body:
+            return "550 Invalid request"
+        result = quote(body, snapshot(source, self.folder))
+        with sqlite3.connect(self.db) as db:
+            row = db.execute(
+                "INSERT OR IGNORE INTO messages(id,source,body,result,state) VALUES(?,?,?,?,'pending')",
+                (key, source, body, json.dumps(result)),
+            )
+            if not row.rowcount:
+                return "250 Duplicate"
+        send(self.port, SALES, BUYER, result["answer"], key, source)
+        return "250 OK"
+
+    async def handle_DATA(self, server, session, envelope):
+        try:
+            msg = BytesParser(policy=policy.default).parsebytes(envelope.content)
+            if msg.get_content_type() != "text/plain" or msg.get("Auto-Submitted"):
+                return "550 Plain text only"
+            body = msg.get_content().strip().replace("\r\n", "\n")
+            pair = (envelope.mail_from, envelope.rcpt_tos)
+            if pair == (BUYER, [SALES]):
+                return await asyncio.to_thread(self.receive, msg, body)
+            if pair == (SALES, [BUYER]):
+                key = str(msg["In-Reply-To"])
+                with sqlite3.connect(self.db) as db:
+                    row = db.execute(
+                        "SELECT result FROM messages WHERE id=? AND state='pending'", (key,)
+                    ).fetchone()
+                    if row and json.loads(row[0])["answer"] == body:
+                        db.execute("UPDATE messages SET state='delivered' WHERE id=?", (key,))
+                        return "250 OK"
+            return "550 Local delivery only"
+        except Exception:
+            return "451 Check source and message"
+
+    def history(self):
+        with sqlite3.connect(self.db) as db:
+            db.row_factory = sqlite3.Row
+            return [
+                dict(row) | {"result": json.loads(row["result"])}
+                for row in db.execute(
+                    "SELECT * FROM messages WHERE state='delivered' ORDER BY rowid DESC LIMIT 20"
+                )
+            ]
+
+
+class Letter(BaseModel):
+    source: Source
+    body: str = Field(min_length=1, max_length=3000)
+
+
+def application(folder=ROOT, port=1025):
+    mail = Mail(folder, port)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        init(folder)
+        server = Controller(mail, hostname=HOST, port=port, data_size_limit=32768)
+        server.start()
+        try:
+            yield
+        finally:
+            server.stop()
+
+    app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(
+        TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"]
+    )
+
+    @app.get("/")
+    def page():
+        return FileResponse(Path(__file__).with_name("index.html"))
+
+    @app.get("/stock.xlsx")
+    def download():
+        return FileResponse(folder / "stock.xlsx", filename="stock.xlsx")
+
+    @app.get("/api/stock/{source}")
+    def stock(source: Source):
+        try:
+            return snapshot(source, folder)
+        except Exception as exc:
+            raise HTTPException(422, "Проверьте данные и дату обновления склада") from exc
+
+    @app.get("/api/mail")
+    def history():
+        return mail.history()
+
+    @app.post("/api/preview")
+    def preview(letter: Letter):
+        return quote(letter.body, stock(letter.source))
+
+    @app.post("/api/mail")
+    def post(letter: Letter):
+        try:
+            key = make_msgid(domain="example.test")
+            send(port, BUYER, SALES, letter.body, key, letter.source)
+            return next(row for row in mail.history() if row["id"] == key)
+        except Exception as exc:
+            raise HTTPException(503, "Проверьте SMTP и источник данных") from exc
+
+    return app
+
+
+if __name__ == "__main__":
+    uvicorn.run(application(), host=HOST, port=8765, access_log=False)

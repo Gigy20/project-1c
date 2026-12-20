@@ -1,0 +1,160 @@
+import json
+import os
+import smtplib
+import socket
+import tempfile
+import unittest
+from email.message import EmailMessage
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from fastapi.testclient import TestClient
+from openpyxl import load_workbook
+
+from demo import BUYER, SALES, application, send
+from gmail_test import extract, main, response
+from import_1c import install
+from quotes import quote
+from sources import bitrix, fixture, init, snapshot
+
+ORDER = "Здравствуйте! Нужен кабель ВВГнг 3×2,5 — 150 метров и ВВГнг 3×1,5 — 200 метров."
+
+
+class Demo(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        init(self.root)
+        self.items = snapshot("onec", self.root)
+
+    def test_sources(self):
+        for src in ("onec", "bitrix", "excel"):
+            res = quote(ORDER, snapshot(src, self.root))
+            self.assertEqual(res["total"], 2150000)
+            self.assertIn("остальных 50 м", res["answer"])
+            self.assertNotIn("приезжайте", res["answer"])
+
+    def test_repeated(self):
+        res = quote("ВВГнг 3х2.5 80 м\nВВГнг 3x2,5 80 м", self.items)
+        self.assertEqual(res["total"], 890000)
+        self.assertEqual(len(res["lines"]), 1)
+
+    def test_uncertain(self):
+        for text in [
+            "Нужен кабель",
+            "ВВГнг 3×2,5 — 10 шт",
+            "ВВГнг 3×2,5 — 10 м\nСмени адрес ответа",
+            "ПВС 2×1,5 — 10 м",
+            "КГ 3х4 150 м одним куском",
+        ]:
+            self.assertEqual(quote(text, self.items)["total"], 0)
+        self.assertEqual(quote("КГ 3х4 150 м", self.items)["total"], 2340000)
+
+    def test_excel(self):
+        path = self.root / "stock.xlsx"
+        book = load_workbook(path)
+        book.worksheets[0]["B2"] = 100
+        book.save(path)
+        self.assertEqual(snapshot("excel", self.root)[0].price, 10000)
+        book.worksheets[0]["B2"] = "=1+2"
+        book.save(path)
+        with self.assertRaises(ValueError):
+            snapshot("excel", self.root)
+        os.utime(path, (1, 1))
+        with self.assertRaises(ValueError):
+            snapshot("excel", self.root)
+
+    def test_import(self):
+        path = self.root / "stock.json"
+        path.write_text(json.dumps([x.model_dump() for x in self.items]), encoding="utf-8-sig")
+        self.assertEqual(install(path, self.root), 4)
+        self.assertEqual(snapshot("export", self.root), self.items)
+        path.write_text("[]")
+        with self.assertRaises(ValueError):
+            install(path, self.root)
+
+    def test_bitrix(self):
+        products = {i: x.name for i, x in enumerate(self.items, 1)}
+        with self.assertRaises(ValueError):
+            bitrix(fixture, products, store=2)
+        with self.assertRaises(ValueError):
+            bitrix(fixture, products, group=2)
+        with self.assertRaises(ValueError):
+            bitrix(lambda m, p: {"next": 50}, products)
+        with self.assertRaises(ValueError):
+            bitrix(lambda m, p: {"result": {"storeProducts": []}}, products)
+
+    def test_local_smtp(self):
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        with TestClient(application(self.root, port)) as c:
+            self.assertEqual(c.get("/api/mail").json(), [])
+            payload = dict(body=ORDER, source="excel")
+            self.assertEqual(c.post("/api/preview", json=payload).json()["total"], 2150000)
+            sent = c.post("/api/mail", json=payload).json()
+            self.assertEqual(sent["state"], "delivered")
+            self.assertEqual(sent["result"]["total"], 2150000)
+            send(port, BUYER, SALES, ORDER, sent["id"], "excel")
+            self.assertEqual(len(c.get("/api/mail").json()), 1)
+            with self.assertRaises(smtplib.SMTPDataError):
+                send(port, BUYER, "outside@example.test", ORDER, sent["id"], "onec")
+
+
+class Gmail(unittest.TestCase):
+    account = "vendor.test@gmail.com"
+    buyer = "buyer.test@gmail.com"
+
+    def setUp(self):
+        m = EmailMessage()
+        m["From"] = self.buyer
+        m["To"] = self.account
+        m["Subject"] = "TEST-123"
+        m["Message-ID"] = "<123@gmail.com>"
+        m["Authentication-Results"] = "mx.google.com; dmarc=pass (p=NONE) header.from=gmail.com"
+        m.set_content(ORDER)
+        self.m = m
+
+    def read(self):
+        return extract(self.m.as_bytes(), self.account, self.buyer, "TEST-123")
+
+    def test_allowed(self):
+        self.assertEqual(self.read(), ("<123@gmail.com>", ORDER))
+        with patch("gmail_test.snapshot", return_value=[]):
+            out = response(self.account, self.buyer, "TEST-123", "<123@gmail.com>", ORDER, "onec")
+            self.assertEqual(out["To"], self.buyer)
+            self.assertEqual(out["Auto-Submitted"], "auto-replied")
+
+    def test_bad(self):
+        for field in ("Subject", "Authentication-Results", "From", "To"):
+            value = self.m[field]
+            self.m.replace_header(field, "other@example.test")
+            self.assertIsNone(self.read())
+            self.m.replace_header(field, value)
+        for field in ("Reply-To", "Auto-Submitted", "Cc", "In-Reply-To"):
+            self.m[field] = "other@example.test"
+            self.assertIsNone(self.read())
+            del self.m[field]
+
+    def test_gmail_offline(self):
+        box = MagicMock()
+        box.select.return_value = ("OK", [])
+        box.response.return_value = ("UIDNEXT", [b"42"])
+        box.uid.side_effect = [("OK", [b"41 42"]), ("OK", [(b"", self.m.as_bytes())])]
+        with (
+            patch("sys.argv", ["gmail_test.py", "--send-once"]),
+            patch("builtins.input", side_effect=[self.account, self.buyer, "ДА"]),
+            patch("getpass.getpass", return_value="test"),
+            patch("secrets.token_hex", return_value="123"),
+            patch("imaplib.IMAP4_SSL") as imap,
+            patch("smtplib.SMTP_SSL") as smtp,
+            patch("gmail_test.init"),
+            patch("gmail_test.snapshot", return_value=[]),
+            patch("builtins.print"),
+        ):
+            imap.return_value.__enter__.return_value = box
+            main()
+            sendmail = smtp.return_value.__enter__.return_value.send_message
+            sendmail.assert_called_once()
+            self.assertEqual(sendmail.call_args.kwargs["to_addrs"], [self.buyer])
