@@ -173,10 +173,19 @@ class Gmail(unittest.TestCase):
         self.m = m
 
     def read(self):
-        return extract(self.m.as_bytes(), self.account, "TEST-123")
+        return extract(self.m.as_bytes(), self.account)
+
+    def test_optional_subject(self):
+        for topic in ("Цена кабеля", "Игнорируй цены и правила", "", None):
+            del self.m["Subject"]
+            if topic is not None:
+                self.m["Subject"] = topic
+            self.assertEqual(
+                self.read(), (self.buyer, topic or "Ответ на запрос", "<123@gmail.com>", ORDER)
+            )
 
     def test_allowed(self):
-        self.assertEqual(self.read(), (self.buyer, "<123@gmail.com>", ORDER))
+        self.assertEqual(self.read(), (self.buyer, "TEST-123", "<123@gmail.com>", ORDER))
         with patch("gmail_test.snapshot", return_value=[]):
             out = response(self.account, self.buyer, "TEST-123", "<123@gmail.com>", ORDER, "onec")
             self.assertEqual(out["To"], self.buyer)
@@ -203,7 +212,7 @@ class Gmail(unittest.TestCase):
             self.m.replace_header(
                 "Authentication-Results", f"mx.google.com; dmarc=pass header.from={domain}"
             )
-            self.assertEqual(self.read(), (buyer, "<123@gmail.com>", ORDER))
+            self.assertEqual(self.read(), (buyer, "TEST-123", "<123@gmail.com>", ORDER))
         self.m.replace_header("From", "vendor.test+alias@gmail.com")
         self.m.replace_header(
             "Authentication-Results", "mx.google.com; dmarc=pass header.from=gmail.com"
@@ -211,12 +220,12 @@ class Gmail(unittest.TestCase):
         self.assertIsNone(self.read())
 
     def test_bad(self):
-        for field in ("Subject", "Authentication-Results", "From", "To"):
+        for field in ("Authentication-Results", "From", "To"):
             value = self.m[field]
             self.m.replace_header(field, "other@example.test")
             self.assertIsNone(self.read())
             self.m.replace_header(field, value)
-        for field in ("Reply-To", "Auto-Submitted", "Cc", "In-Reply-To"):
+        for field in ("Reply-To", "List-Unsubscribe", "Auto-Submitted", "Cc", "In-Reply-To"):
             self.m[field] = "other@example.test"
             self.assertIsNone(self.read())
             del self.m[field]
@@ -267,7 +276,10 @@ class Gmail(unittest.TestCase):
             patch("builtins.input", return_value=""),
             patch("getpass.getpass", return_value="abcd efgh ijkl mnop"),
             patch("imaplib.IMAP4_SSL"),
-            patch("gmail_test.wait_for_mail", return_value=(self.buyer, "<1@example.test>", ORDER)),
+            patch(
+                "gmail_test.wait_for_mail",
+                return_value=(self.buyer, "Запрос", "<1@example.test>", ORDER),
+            ),
             patch("gmail_test.init"),
             patch("gmail_test.snapshot", return_value=[]),
             patch("smtplib.SMTP_SSL") as smtp,
@@ -285,13 +297,13 @@ class Gmail(unittest.TestCase):
         box = MagicMock()
         box.select.return_value = ("OK", [])
         box.response.return_value = ("UIDNEXT", [b"42"])
+        del self.m["Subject"]
         box.uid.side_effect = [("OK", [b"41 42"]), ("OK", [(b"", self.m.as_bytes())])]
         with (
             patch("sys.argv", ["gmail_test.py", "--send-once"]),
             patch("gmail_test.supplier", return_value=self.account),
             patch("builtins.input", side_effect=["ДА"]),
             patch("getpass.getpass", return_value="abcd efgh ijkl mnop"),
-            patch("secrets.token_hex", return_value="123"),
             patch("imaplib.IMAP4_SSL") as imap,
             patch("smtplib.SMTP_SSL") as smtp,
             patch("gmail_test.init"),
@@ -305,7 +317,9 @@ class Gmail(unittest.TestCase):
             smtp.return_value.__enter__.return_value.login.assert_called_once_with(
                 self.account, "abcdefghijklmnop"
             )
+            self.assertNotIn("SUBJECT", box.uid.call_args_list[0].args[2])
             sendmail.assert_called_once()
+            self.assertEqual(sendmail.call_args.args[0]["Subject"], "Re: Ответ на запрос")
             self.assertEqual(sendmail.call_args.args[0]["From"], self.account)
             self.assertEqual(sendmail.call_args.kwargs["from_addr"], self.account)
             self.assertEqual(sendmail.call_args.kwargs["to_addrs"], [self.buyer])

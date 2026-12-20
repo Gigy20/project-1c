@@ -4,7 +4,6 @@ import argparse
 import getpass
 import imaplib
 import re
-import secrets
 import smtplib
 import ssl
 import time
@@ -50,13 +49,15 @@ def sender(msg, account):
     return origin.addr_spec
 
 
-def extract(raw, account, subject):
+def extract(raw, account):
     msg = BytesParser(policy=policy.default).parsebytes(raw)
     if msg.defects or any(
         k in msg
         for k in (
             "Reply-To",
             "List-Id",
+            "List-Unsubscribe",
+            "X-Auto-Response-Suppress",
             "Auto-Submitted",
             "Precedence",
             "In-Reply-To",
@@ -69,7 +70,7 @@ def extract(raw, account, subject):
     buyer = sender(msg, account)
     if not buyer:
         return None
-    if msg.get_all("Subject", []) != [subject] or len(msg.get_all("Message-ID", [])) != 1:
+    if len(msg.get_all("Subject", [])) > 1 or len(msg.get_all("Message-ID", [])) != 1:
         return None
     if any(p.get_filename() or p.is_attachment() for p in msg.walk()):
         return None
@@ -80,20 +81,23 @@ def extract(raw, account, subject):
     key = str(msg["Message-ID"])
     if not re.fullmatch(r"<[^<>\s]{1,200}>", key) or not 1 <= len(body) <= 3000:
         return None
-    return buyer, key, body
+    subject = " ".join(str(msg.get("Subject", "")).split())
+    if not subject.isprintable() or not 1 <= len(subject) <= 200:
+        subject = "Ответ на запрос"
+    return buyer, subject, key, body
 
 
-def wait_for_mail(box, account, subject):
+def wait_for_mail(box, account):
     if box.select("INBOX", readonly=True)[0] != "OK":
         raise RuntimeError
     start = int(box.response("UIDNEXT")[1][0])
     print(
-        f"Отправьте новое письмо с другого адреса на {account}. Тема ровно такая: {subject}",
+        f"Отправьте новое письмо с другого адреса на {account}. Тема любая, можно оставить пустой.",
         flush=True,
     )
     until = time.monotonic() + 600
     while time.monotonic() < until:
-        code, ids = box.uid("search", None, f'UID {start}:* SUBJECT "{subject}" SMALLER 65536')
+        code, ids = box.uid("search", None, f"UID {start}:* SMALLER 65536")
         if code != "OK":
             raise RuntimeError
         for uid in ids[0].split():
@@ -102,10 +106,10 @@ def wait_for_mail(box, account, subject):
             code, data = box.uid("fetch", uid.decode(), "(BODY.PEEK[])")
             if code != "OK" or not data or not isinstance(data[0], tuple):
                 raise RuntimeError
-            result = extract(data[0][1], account, subject)
+            result = extract(data[0][1], account)
             if result:
                 return result
-            print("Письмо пропущено. Проверьте отправителя, тему, формат и подпись DMARC.")
+            print("Письмо пропущено. Проверьте отправителя, формат и результат DMARC.")
             start = int(uid) + 1
         time.sleep(10)
     return None
@@ -176,17 +180,16 @@ def main():
             "[Адрес] Укажите только адрес поставщика вида name@gmail.com. Проверьте также .env.supplier, если он есть."
         ) from None
     print(f"Ящик для входящих и ответов: {account}")
-    subject = "TEST-" + secrets.token_hex(6)
     password = app_password()
     print("Подключаюсь к Gmail…")
     ctx = ssl.create_default_context()
     with imaplib.IMAP4_SSL("imap.gmail.com", 993, ssl_context=ctx, timeout=20) as box:
         box.login(account, password)
-        result = wait_for_mail(box, account, subject)
+        result = wait_for_mail(box, account)
     if result is None:
         print("За 10 минут подходящих писем не найдено.")
         return
-    buyer, key, body = result
+    buyer, subject, key, body = result
     print("Письмо получено. Проверяю заявку.")
     msg = response(account, buyer, subject, key, body, args.source)
     if not args.send_once:
