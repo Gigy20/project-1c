@@ -12,9 +12,11 @@ from email.message import EmailMessage
 from email.parser import BytesParser
 from email.utils import make_msgid
 from pathlib import Path
+from urllib.parse import quote as urlquote
 
+from dialogue import Dialogue
 from gemini import MODEL, clarify
-from options import alternatives, request_specs, section_reply
+from options import request_specs
 from quotes import quote
 from sources import SnapshotAgeError, init, snapshot
 from spam_review import SpamReview
@@ -106,7 +108,7 @@ def wait_for_mail(box, account, pending=None):
     start = int(box.response("UIDNEXT")[1][0])
     if pending:
         start = 1
-        print("Ответьте на уточнение в той же цепочке, например 2,5 мм². Жду 10 минут.")
+        print("Жду ответ покупателя в той же цепочке 10 минут.")
     else:
         print(
             f"Отправьте новое письмо с другого адреса на {account}. Тема любая, можно оставить пустой. Проверяю также «Спам» за сутки.",
@@ -140,7 +142,7 @@ def wait_for_mail(box, account, pending=None):
     return None
 
 
-def response(account, buyer, subject, key, body, source, router_key="", previous=None):
+def response(account, buyer, subject, key, body, source, router_key="", previous=None, dialog=None):
     msg = EmailMessage()
     msg["From"] = account
     msg["To"] = buyer
@@ -149,24 +151,21 @@ def response(account, buyer, subject, key, body, source, router_key="", previous
     msg["In-Reply-To"] = key
     msg["References"] = key
     msg["Auto-Submitted"] = "auto-replied"
-    facts = request_specs(body) if previous is None else previous
-    if previous is not None:
-        section = section_reply(body)
-        if not section:
-            raise SystemExit(
-                "Не удалось однозначно определить сечение. Передайте запрос менеджеру."
-            )
-        facts = previous.model_copy(update={"section": section})
-    if facts and facts.section:
-        msg.set_content(
-            "ТЕСТ · Вымышленные данные. Не является офертой.\n\n"
-            + alternatives(facts, snapshot(source))
-        )
+    state = dialog or Dialogue(previous)
+    if state.facts is not None:
+        answer = state.follow(body, snapshot(source), router_key)
+    else:
+        state.facts = request_specs(body)
+        answer = state.offer(snapshot(source)) if state.facts and state.facts.section else None
+    if answer:
+        msg.set_content("ТЕСТ · Вымышленные данные. Не является офертой.\n\n" + answer)
         return msg
+    facts = state.facts
     result = quote(body, lambda: snapshot(source))
     if facts and result["status"] == "К менеджеру":
+        material = {"медь": "медный ", "алюминий": "алюминиевый ", "": ""}[facts.material]
         result["answer"] = (
-            f"Здравствуйте! Вам нужен кабель на {facts.cores} жил, длина {facts.meters} м. Уточните, пожалуйста, сечение каждой жилы в мм²."
+            f"Здравствуйте! Правильно понимаю, вам нужен {material}кабель длиной {facts.meters} м (число жил — {facts.cores})? Уточните, пожалуйста, сечение каждой жилы в мм²."
         )
     if router_key and not result["lines"]:
         result["answer"] = clarify(body, router_key, result["answer"])
@@ -217,8 +216,9 @@ def app_password():
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", choices=["onec", "excel", "bitrix", "export"], default="onec")
-    parser.add_argument("--send-once", action="store_true", help="Разрешить один тестовый ответ")
-    parser.add_argument("--dialog", action="store_true", help="Подтверждать каждый из двух ответов")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--send-once", action="store_true", help="Разрешить один тестовый ответ")
+    mode.add_argument("--dialog", action="store_true", help="Подтверждать каждый ответ в цепочке")
     parser.add_argument("--gemini", action="store_true")
     args = parser.parse_args()
     check_stock(args.source)
@@ -240,8 +240,10 @@ def main():
             raise SystemExit("Проверьте API-ключ OpenRouter. Ключ управления не используйте.")
     print("Подключаюсь к Gmail…")
     ctx = ssl.create_default_context()
-    pending = previous = None
-    for _ in range(2 if args.dialog else 1):
+    pending = None
+    dialog = Dialogue()
+    references = []
+    while True:
         with imaplib.IMAP4_SSL("imap.gmail.com", 993, ssl_context=ctx, timeout=20) as box:
             box.login(account, password)
             result = wait_for_mail(box, account, pending)
@@ -249,8 +251,18 @@ def main():
             print("За 10 минут подходящих писем не найдено.")
             return
         buyer, subject, key, body = result
+        if key in references:
+            print("Повторный идентификатор письма. Проверьте цепочку вручную.")
+            return
         print("Письмо получено. Проверяю заявку.")
-        msg = response(account, buyer, subject, key, body, args.source, router_key, previous)
+        msg = response(account, buyer, subject, key, body, args.source, router_key, dialog=dialog)
+        if dialog.closed:
+            print("Открыть письмо для ручной проверки в Gmail")
+            print(
+                f"https://mail.google.com/mail/u/?authuser={urlquote(account, safe='')}#search/rfc822msgid%3A{urlquote(key[1:-1], safe='')}"
+            )
+        references.append(key)
+        msg.replace_header("References", " ".join(references[-16:]))
         if not (args.send_once or args.dialog):
             print("Только просмотр. Отправки нет.\n", msg.get_content())
             return
@@ -262,11 +274,9 @@ def main():
             smtp.login(account, password)
             smtp.send_message(msg, from_addr=account, to_addrs=[buyer])
         print("Gmail принял тестовый ответ.")
-        if pending or not args.dialog:
+        if not args.dialog or not dialog.facts or dialog.closed:
             return
-        previous = request_specs(body)
-        if not previous or previous.section:
-            return
+        references.append(str(msg["Message-ID"]))
         pending = buyer, str(msg["Message-ID"])
 
 

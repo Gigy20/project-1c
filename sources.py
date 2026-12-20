@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
+from typing import Literal
 from zipfile import ZipFile
 
 from openpyxl import Workbook, load_workbook
@@ -13,6 +14,12 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 ROOT = Path(__file__).parent / "data"
 HEAD = ["Кабель", "Цена, ₽/м", "Остаток, м", "Резерв, м", "Макс. свободный отрезок, м"]
+TECH = ["Изоляция", "Дымовыделение", "Гибкость"]
+DEMO_SPECS = {
+    "Демо А": ("ПВХ", "обычное", "стандартная"),
+    "Демо Б": ("ПВХ", "пониженное", "стандартная"),
+    "Демо В": ("резина", None, "повышенная"),
+}
 SEED = [
     ("ВВГнг 3×2,5", 89, 160, 60, 100),
     ("ВВГнг 3×1,5", 63, 350, 50, 250),
@@ -37,6 +44,10 @@ class Item(BaseModel):
     amount: int = Field(ge=0, le=10**7)
     reserved: int = Field(ge=0)
     longest: int | None = Field(ge=0)
+
+    insulation: Literal["ПВХ", "резина", "полиэтилен"] | None = None
+    smoke: Literal["обычное", "пониженное"] | None = None
+    flexibility: Literal["стандартная", "повышенная"] | None = None
 
     @property
     def free(self):
@@ -77,10 +88,11 @@ def init(folder=ROOT):
     if not (folder / "stock.xlsx").exists():
         book = Workbook()
         sheet = book.worksheets[0]
-        sheet.append(HEAD)
+        sheet.append(HEAD + TECH)
         for row in SEED:
-            sheet.append(row)
-        for col in "ABCDE":
+            manufacturer = row[0].partition(" (")[2].removesuffix(")")
+            sheet.append(row + DEMO_SPECS.get(manufacturer, (None, None, None)))
+        for col in "ABCDEFGH":
             sheet.column_dimensions[col].width = 32
         book.save(folder / "stock.xlsx")
 
@@ -101,14 +113,23 @@ def excel(content):
         if len(book.worksheets) != 1:
             raise ValueError
         sheet = book.worksheets[0]
-        if sheet.max_column != 5 or not 2 <= sheet.max_row <= 101:
+        if sheet.max_column not in (5, 8) or not 2 <= sheet.max_row <= 101:
             raise ValueError
-        rows = sheet.iter_rows(max_row=sheet.max_row, max_col=5, values_only=True)
-        if list(next(rows)) != HEAD:
+        rows = sheet.iter_rows(max_row=sheet.max_row, max_col=8, values_only=True)
+        if list(next(rows)) != HEAD + (TECH if sheet.max_column == 8 else [None] * 3):
             raise ValueError
         return [
-            Item(name=n, price=kopecks(p), amount=a, reserved=r, longest=length)
-            for n, p, a, r, length in rows
+            Item(
+                name=n,
+                price=kopecks(p),
+                amount=a,
+                reserved=r,
+                longest=length,
+                insulation=i,
+                smoke=s,
+                flexibility=f,
+            )
+            for n, p, a, r, length, i, s, f in rows
         ]
     finally:
         book.close()

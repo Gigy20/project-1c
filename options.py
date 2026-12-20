@@ -27,10 +27,15 @@ def request_specs(body):
     return facts
 
 
-def section_reply(body):
+def fresh_text(body):
     fresh = re.split(
         r"(?im)^\s*(?:>|On .+ wrote:|.+писал\(а\):|.+пишет:|.+<[^>]+>\s*[:：])", body, maxsplit=1
     )[0].strip()
+    return fresh
+
+
+def section_reply(body):
+    fresh = fresh_text(body)
     match = re.fullmatch(
         r"(?:сечение\s*)?([0-9]{1,3}(?:[.,]\d{1,2})?)\s*(?:мм²|мм2|кв\.? мм)?[.!]?", fresh, re.I
     )
@@ -39,7 +44,7 @@ def section_reply(body):
     return None
 
 
-def alternatives(facts, items):
+def matching(facts, items):
     options = []
     seen = set()
     for item in items:
@@ -55,16 +60,26 @@ def alternatives(facts, items):
         seen.add(normal(item.name))
         if item.free and item.longest:
             options.append(item)
+    return sorted(options, key=lambda row: (row.longest < facts.meters, row.price))
+
+
+def alternatives(facts, items):
+    return format_offer(facts, matching(facts, items))
+
+
+def format_offer(facts, options, original=()):
     if not options:
         return (
             "Не нашёл подтверждённых вариантов с такими параметрами. Наличие уточните у менеджера.\n"
             + manager_contact()
         )
     lines = [f"Варианты на {facts.meters} м. Цены указаны отдельно для каждого производителя."]
-    for item in sorted(options, key=lambda row: (row.longest < facts.meters, row.price)):
+    for number, item in enumerate(options, 1):
+        if original:
+            number = original.index(item.name) + 1
         length = min(facts.meters, item.longest)
         lines.append(
-            f"• {item.name} — {money(item.price)}/м. За {length} м — {money(length * item.price)}."
+            f"{number}. {item.name} — {money(item.price)}/м. За {length} м — {money(length * item.price)}."
         )
         if length < facts.meters:
             lines.append(
