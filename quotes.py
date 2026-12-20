@@ -13,10 +13,11 @@ def money(value):
     return f"{rub:,}".replace(",", " ") + (f",{kop:02}" if kop else "") + " ₽"
 
 
-def parse(body, items):
-    catalog = {normal(item.name): item for item in items}
-    if len(catalog) != len(items):
-        raise ValueError
+MANAGER = "Здравствуйте! Не совсем понимаю, что вы имели в виду. По вашему вопросу лучше обратиться к менеджеру."
+
+
+def parse(body):
+    """Проверяем все строки до обращения к каталогу. Текст письма не задаёт операции."""
     counts = Counter()
     single = set()
     body = re.sub(r"(?<=\d)\s*метр(?:а|ов)?\b", " м", body, flags=re.I)
@@ -42,14 +43,14 @@ def parse(body, items):
         if not match:
             return None
         code = normal(match[1])
-        if code not in catalog or code in single or (match[3] and counts[code]):
+        if code in single or (match[3] and counts[code]):
             return None
         counts[code] += int(match[2])
         if match[3]:
             single.add(code)
     if not counts or len(counts) > 30:
         return None
-    return [(catalog[k], v, k in single) for k, v in counts.items()]
+    return [(k, v, k in single) for k, v in counts.items()]
 
 
 def clarification(body):
@@ -68,21 +69,38 @@ def clarification(body):
             f"Здравствуйте! Правильно понимаю, вам нужен трёхжильный {material}кабель "
             f"сечением 6 мм² и длиной {match['length']} м?"
         )
+    if not re.fullmatch(
+        r"(?:(?:здравствуйте|добрый день)[!, .]+)?"
+        r"(?:(?:мне )?(?:нужен|нужно|интересует|сколько стоит|есть ли|какая цена на) )?"
+        r"(?:(?:медный|алюминиевый) )?(?:кабель|провод)"
+        r"(?: [1-9][0-9]{0,5} *(?:м|метр(?:а|ов)?))?[.?!]*",
+        text,
+    ):
+        return MANAGER
     return "Уточните марку, число жил, сечение и метраж каждой позиции. Например, ВВГнг 3×2,5 — 150 м. Укажите каждый товар с новой строки."
 
 
 def quote(body, items):
-    order = parse(body, items)
+    order = parse(body)
+    if order:
+        catalog_items = items() if callable(items) else items
+        catalog = {normal(item.name): item for item in catalog_items}
+        if len(catalog) != len(catalog_items):
+            raise ValueError
+        if any(code not in catalog for code, _, _ in order):
+            order = None
     if not order:
+        answer = clarification(body)
         return dict(
             lines=[],
             total=0,
-            answer=clarification(body),
-            status="Нужно уточнение",
+            answer=answer,
+            status="К менеджеру" if answer == MANAGER else "Нужно уточнение",
         )
     lines = []
     text = ["Здравствуйте! Предварительный расчёт по вашей заявке.", ""]
-    for item, want, single in order:
+    for code, want, single in order:
+        item = catalog[code]
         qty = min(want, item.free)
         if single and (item.longest is None or item.longest < want):
             qty = 0

@@ -119,11 +119,13 @@ def response(account, buyer, subject, key, body, source):
     msg["In-Reply-To"] = key
     msg["References"] = key
     msg["Auto-Submitted"] = "auto-replied"
-    result = quote(body, snapshot(source))
-    msg.set_content(
+    result = quote(body, lambda: snapshot(source))
+    header = (
         "ТЕСТ · Коммерческое предложение на вымышленных данных. Не является офертой.\n\n"
-        + result["answer"]
+        if result["lines"]
+        else "ТЕСТ\n\n"
     )
+    msg.set_content(header + result["answer"])
     return msg
 
 

@@ -53,7 +53,7 @@ class Mail:
         source = str(msg.get("X-Demo-Source", "onec"))
         if not msg["Message-ID"] or len(key) > 200 or len(body) > 3000 or not body:
             return "550 Invalid request"
-        result = quote(body, snapshot(source, self.folder))
+        result = quote(body, lambda: snapshot(source, self.folder))
         with sqlite3.connect(self.db) as db:
             row = db.execute(
                 "INSERT OR IGNORE INTO messages(id,source,body,result,state) VALUES(?,?,?,?,'pending')",
@@ -141,7 +141,7 @@ def application(folder=ROOT, port=1025):
 
     @app.post("/api/preview")
     def preview(letter: Letter):
-        return quote(letter.body, stock(letter.source))
+        return quote(letter.body, lambda: stock(letter.source))
 
     @app.post("/api/mail")
     def post(letter: Letter):
