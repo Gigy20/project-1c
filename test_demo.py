@@ -11,10 +11,11 @@ from unittest.mock import MagicMock, patch
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
+from check_model import check
 from demo import BUYER, SALES, application, send
 from gmail_test import extract, main, response
 from import_1c import install
-from quotes import MANAGER, quote
+from quotes import MANAGER, manager_contact, quote
 from sources import bitrix, fixture, init, snapshot
 
 ORDER = "Здравствуйте! Нужен кабель ВВГнг 3×2,5 — 150 метров и ВВГнг 3×1,5 — 200 метров."
@@ -64,6 +65,36 @@ class Demo(unittest.TestCase):
             loader.assert_not_called()
             self.assertEqual(result, dict(lines=[], total=0, answer=MANAGER, status="К менеджеру"))
         self.assertIn("Уточните марку", quote("Мне нужен медный кабель", [])["answer"])
+
+    def test_model_contract(self):
+        opener = MagicMock()
+        read = opener.open.return_value.__enter__.return_value.read
+
+        def reply(items):
+            read.return_value = json.dumps(
+                {"message": {"content": json.dumps({"items": items})}}
+            ).encode()
+
+        reply([{"name": "ВВГнг 3×2,5", "metres": 20}])
+        self.assertTrue(check(0, opener=opener))
+        self.assertFalse(check(2, opener=opener))
+        reply([])
+        self.assertTrue(check(2, opener=opener))
+        reply([{"name": "ВВГнг 3×2,5", "metres": 20, "price": 1}])
+        with self.assertRaises(ValueError):
+            check(0, opener=opener)
+
+    def test_manager(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "contact"
+            self.assertIn("manager@example.test", manager_contact(path))
+            path.write_text("sales@example.org")
+            self.assertIn("sales@example.org", manager_contact(path))
+            path.write_text("sales@example.org\nBcc: other@example.org")
+            with self.assertRaises(ValueError):
+                manager_contact(path)
+        self.assertIn(manager_contact(), quote("Как связаться с менеджером?", self.items)["answer"])
+        self.assertEqual(quote(ORDER, self.items)["answer"].count(manager_contact()), 1)
 
     def test_uncertain(self):
         for text in [

@@ -2,6 +2,7 @@
 
 import re
 from collections import Counter
+from pathlib import Path
 
 
 def normal(s):
@@ -13,7 +14,23 @@ def money(value):
     return f"{rub:,}".replace(",", " ") + (f",{kop:02}" if kop else "") + " ₽"
 
 
-MANAGER = "Здравствуйте! Не совсем понимаю, что вы имели в виду. По вашему вопросу лучше обратиться к менеджеру."
+def manager_contact(path=None):
+    if path is None:
+        path = Path(__file__).with_name(".env.manager")
+    email = (
+        path.read_text(encoding="utf-8-sig").strip() if path.exists() else "manager@example.test"
+    )
+    if not re.fullmatch(
+        r"[a-zA-Z0-9_+%-]+(?:\.[a-zA-Z0-9_+%-]+)*@(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,63}", email
+    ):
+        raise ValueError("Проверьте адрес в .env.manager")
+    return f"Почта менеджера — {email}"
+
+
+MANAGER = (
+    "Здравствуйте! Не совсем понял, что вы имели в виду. "
+    "По вашему запросу лучше обратиться к менеджеру.\n" + manager_contact()
+)
 
 
 def parse(body):
@@ -126,6 +143,7 @@ def quote(body, items):
                 "Товар не зарезервирован. Перед поездкой подтвердите выдачу у менеджера.",
             ]
         )
+    text.append(manager_contact())
     return dict(
         lines=lines,
         total=total,
