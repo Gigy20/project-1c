@@ -1,7 +1,9 @@
 import sqlite3
 import unittest
 from datetime import UTC, datetime
+from email.message import Message
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 
 from monitor import poll, recipient
 
@@ -32,6 +34,16 @@ class Monitor(unittest.TestCase):
 
     def scan(self):
         return poll(self.db, self.get, self.send, 5, self.now)
+
+    def test_access_error_is_not_empty_list(self):
+        for code in (401, 403, 429, 500):
+            get = Mock(side_effect=HTTPError("hidden", code, "hidden", Message(), None))
+            count, errors = poll(self.db, get, self.send, 0, self.now)
+            self.assertIsNone(count)
+            self.assertIn(f"HTTP {code}", errors[0])
+            self.assertNotIn("hidden", errors[0])
+        self.rows = []
+        self.assertEqual(self.scan(), (0, []))
 
     def test_levels(self):
         for remaining in [3, 2, 2, 1, 1, 0, 0]:

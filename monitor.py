@@ -11,6 +11,7 @@ import time
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
@@ -104,6 +105,20 @@ def record(db, send, uid, stamp, level, text):
         db.execute("INSERT OR REPLACE INTO alerts VALUES(?,?,?)", (uid, stamp, level))
 
 
+def list_error(exc):
+    # Не выводить тело ответа, URL или заголовки запроса.
+    if isinstance(exc, HTTPError):
+        hint = {
+            401: "проверьте срок действия и тип Management Key",
+            403: "проверьте права Management Key на чтение ключей в рабочем пространстве",
+            429: "слишком много запросов, повтор через 5 минут при постоянном запуске",
+        }.get(exc.code, "ошибка запроса к OpenRouter")
+        return f"Список ключей недоступен (HTTP {exc.code}) — {hint}."
+    if isinstance(exc, (URLError, TimeoutError)):
+        return "Не удалось получить список ключей. Проверьте соединение с OpenRouter."
+    return "Проверка списка ключей не завершена. Проверьте формат ответа API."
+
+
 def poll(db, get, send, low, now):
     db.execute("CREATE TABLE IF NOT EXISTS alerts(id TEXT PRIMARY KEY,stamp TEXT,level TEXT)")
     problems = []
@@ -114,9 +129,10 @@ def poll(db, get, send, low, now):
             try:
                 record(db, send, "key:" + row["hash"], *assess(row, now))
             except Exception:
-                problems.append("данные ключа или доставка")
-    except Exception:
-        problems.append("список ключей")
+                problems.append("Ошибка обработки ключа или доставки уведомления.")
+    except Exception as exc:
+        count = None
+        problems.append(list_error(exc))
     if low > 0:
         try:
             data = get("credits")["data"]
@@ -130,7 +146,7 @@ def poll(db, get, send, low, now):
                 f"OpenRouter · На общем счёте ${balance:.2f}. Пора пополнить баланс.\nhttps://openrouter.ai/settings/credits",
             )
         except Exception:
-            problems.append("баланс или доставка")
+            problems.append("Ошибка проверки баланса или доставки уведомления.")
     return count, sorted(set(problems))
 
 
@@ -185,9 +201,13 @@ def run(db, get, tg, low, once):
     previous = None
     while True:
         count, errors = poll(db, get, send, low, datetime.now(UTC))
-        status = f"OpenRouter · Активных ключей найдено: {count}."
+        status = (
+            "OpenRouter · Число активных ключей неизвестно."
+            if count is None
+            else f"OpenRouter · Активных ключей найдено: {count}."
+        )
         if errors:
-            status += " Не удалось проверить: " + ", ".join(errors) + ". Проверьте доступы и сеть."
+            status += " " + " ".join(errors)
         print(status, flush=True)
         if previous != errors:
             try:
