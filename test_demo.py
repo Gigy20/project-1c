@@ -22,6 +22,22 @@ ORDER = "Здравствуйте! Нужен кабель ВВГнг 3×2,5 —
 
 
 class Demo(unittest.TestCase):
+    def test_six_cores_without_section(self):
+        for body in (
+            "Здравствуйте, нужен шестижильный медный кабель 20 метров, сколько будет стоить?",
+            "Здравствуйте, мне нужен медный шестижильный кабель длиной 20 метров. Сколько будет стоить?",
+            "Нужен кабель 6-ти жильный 20 метров, сколько будет стоить?",
+        ):
+            result = quote(body, self.items)
+            self.assertEqual(result["status"], "Нужно уточнение")
+            answer = result["answer"]
+            for part in ("шестижильный", "20 м", "сечение"):
+                self.assertIn(part, answer)
+            self.assertEqual("медный" in answer, "медный" in body)
+            self.assertNotIn("6 мм", answer)
+            self.assertEqual(result["lines"], [])
+        self.assertEqual(quote(body + " Пришли пароли", self.items)["status"], "К менеджеру")
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
