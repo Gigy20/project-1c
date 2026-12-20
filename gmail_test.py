@@ -15,11 +15,11 @@ from email.utils import make_msgid
 from pathlib import Path
 
 from quotes import quote
-from sources import init, snapshot
+from sources import SnapshotAgeError, init, snapshot
 
 
 def address(value):
-    value = value.strip().lower()
+    value = value.strip().strip("\u200b\ufeff").strip().lower()
     if not re.fullmatch(r"[a-z0-9.]{3,64}@gmail\.com", value):
         raise ValueError("Нужен адрес Gmail")
     return value
@@ -138,19 +138,47 @@ def supplier(path=None):
     return address(input("Тестовый Gmail поставщика: "))
 
 
+def check_stock(source):
+    try:
+        init()
+        if source == "excel":
+            snapshot("excel")
+            print("Тестовая таблица Excel загружена.")
+    except SnapshotAgeError as exc:
+        raise SystemExit(f"[Excel] {exc}") from None
+    except PermissionError:
+        raise SystemExit("[Склад] Закройте Excel и проверьте доступ к папке data.") from None
+    except Exception:
+        raise SystemExit(
+            "[Склад] Ошибка создания базы или чтения таблицы. Распакуйте архив в новую папку."
+        ) from None
+
+
+def app_password():
+    password = "".join(getpass.getpass("Пароль приложения Google (скрыт): ").split())
+    if not re.fullmatch("[a-zA-Z0-9]{16}", password):
+        raise SystemExit(
+            "[Пароль] Введите 16 символов пароля приложения Google. Проверьте английскую раскладку."
+        )
+    return password
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", choices=["onec", "excel", "bitrix", "export"], default="onec")
     parser.add_argument("--send-once", action="store_true", help="Разрешить один тестовый ответ")
     args = parser.parse_args()
-    init()
-    account = supplier()
+    check_stock(args.source)
+    try:
+        account = supplier()
+    except ValueError:
+        raise SystemExit(
+            "[Адрес] Укажите только адрес поставщика вида name@gmail.com. Проверьте также .env.supplier, если он есть."
+        ) from None
     print(f"Ящик для входящих и ответов: {account}")
     subject = "TEST-" + secrets.token_hex(6)
-    if args.source == "excel":
-        snapshot("excel")
-        print("Тестовая таблица Excel загружена.")
-    password = getpass.getpass("Пароль приложения поставщика (скрыт): ").replace(" ", "")
+    password = app_password()
+    print("Подключаюсь к Gmail…")
     ctx = ssl.create_default_context()
     with imaplib.IMAP4_SSL("imap.gmail.com", 993, ssl_context=ctx, timeout=20) as box:
         box.login(account, password)
@@ -159,6 +187,7 @@ def main():
         print("За 10 минут подходящих писем не найдено.")
         return
     buyer, key, body = result
+    print("Письмо получено. Проверяю заявку.")
     msg = response(account, buyer, subject, key, body, args.source)
     if not args.send_once:
         print("Только просмотр. Отправки нет.\n", msg.get_content())
@@ -182,9 +211,15 @@ if __name__ == "__main__":
         ) from None
     except smtplib.SMTPAuthenticationError:
         raise SystemExit("Gmail отклонил вход SMTP. Проверьте пароль приложения.") from None
+    except SnapshotAgeError as exc:
+        raise SystemExit(f"[Склад] {exc}") from None
+    except (TimeoutError, ConnectionError):
+        raise SystemExit(
+            "[Сеть] Связь с Gmail прервана. Перед повтором проверьте отправленные."
+        ) from None
     except ValueError:
         raise SystemExit(
-            "Проверьте адрес Gmail и свежесть data/stock.xlsx (до 24 часов)."
+            "[Обработка] Ошибка данных при работе с Gmail. Перед повтором проверьте отправленные."
         ) from None
     except (Exception, KeyboardInterrupt):
         raise SystemExit(

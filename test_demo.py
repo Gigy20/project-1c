@@ -221,6 +221,32 @@ class Gmail(unittest.TestCase):
             self.assertIsNone(self.read())
             del self.m[field]
 
+    def test_diagnostics(self):
+        from gmail_test import address, app_password, check_stock
+        from sources import SnapshotAgeError
+
+        self.assertEqual(address("\u200b" + self.account), self.account)
+        with patch("getpass.getpass", return_value="abcd\u00a0efgh ijkl mnop"):
+            self.assertEqual(app_password(), "abcdefghijklmnop")
+        with (
+            patch("getpass.getpass", return_value="bad"),
+            self.assertRaisesRegex(SystemExit, "Пароль"),
+        ):
+            app_password()
+        with (
+            patch("gmail_test.init"),
+            patch("gmail_test.snapshot", side_effect=SnapshotAgeError("старше 24 часов")),
+            self.assertRaisesRegex(SystemExit, "Excel.*24"),
+        ):
+            check_stock("excel")
+        with (
+            patch("sys.argv", ["gmail_test.py"]),
+            patch("gmail_test.init"),
+            patch("gmail_test.supplier", side_effect=ValueError),
+            self.assertRaisesRegex(SystemExit, "Адрес"),
+        ):
+            main()
+
     def test_supplier(self):
         from gmail_test import supplier
 
@@ -239,7 +265,7 @@ class Gmail(unittest.TestCase):
             patch("sys.argv", ["gmail_test.py", "--source", "excel", "--send-once"]),
             patch("gmail_test.supplier", return_value=self.account),
             patch("builtins.input", return_value=""),
-            patch("getpass.getpass", return_value="test"),
+            patch("getpass.getpass", return_value="abcd efgh ijkl mnop"),
             patch("imaplib.IMAP4_SSL"),
             patch("gmail_test.wait_for_mail", return_value=(self.buyer, "<1@example.test>", ORDER)),
             patch("gmail_test.init"),
@@ -264,7 +290,7 @@ class Gmail(unittest.TestCase):
             patch("sys.argv", ["gmail_test.py", "--send-once"]),
             patch("gmail_test.supplier", return_value=self.account),
             patch("builtins.input", side_effect=["ДА"]),
-            patch("getpass.getpass", return_value="test"),
+            patch("getpass.getpass", return_value="abcd efgh ijkl mnop"),
             patch("secrets.token_hex", return_value="123"),
             patch("imaplib.IMAP4_SSL") as imap,
             patch("smtplib.SMTP_SSL") as smtp,
@@ -275,9 +301,9 @@ class Gmail(unittest.TestCase):
             imap.return_value.__enter__.return_value = box
             main()
             sendmail = smtp.return_value.__enter__.return_value.send_message
-            box.login.assert_called_once_with(self.account, "test")
+            box.login.assert_called_once_with(self.account, "abcdefghijklmnop")
             smtp.return_value.__enter__.return_value.login.assert_called_once_with(
-                self.account, "test"
+                self.account, "abcdefghijklmnop"
             )
             sendmail.assert_called_once()
             self.assertEqual(sendmail.call_args.args[0]["From"], self.account)

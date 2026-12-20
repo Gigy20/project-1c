@@ -179,12 +179,18 @@ def from_json(content):
     return [Item.model_validate(row) for row in rows]
 
 
+class SnapshotAgeError(ValueError):
+    """Файл устарел или часы системы отстают."""
+
+
 def snapshot(source, folder=ROOT):
     if source in ("excel", "export"):
         path = folder / ("stock.xlsx" if source == "excel" else "onec.json")
         age = datetime.now(UTC).timestamp() - path.stat().st_mtime
-        if not 0 <= age <= 86400:
-            raise ValueError("Обновите выгрузку")
+        if age < 0:
+            raise SnapshotAgeError(f"Дата data/{path.name} в будущем. Проверьте часы компьютера.")
+        if age > 86400:
+            raise SnapshotAgeError(f"Файл data/{path.name} старше 24 часов. Обновите выгрузку.")
         with path.open("rb") as stream:
             return (excel if source == "excel" else from_json)(stream.read(512001))
     if source == "bitrix":
