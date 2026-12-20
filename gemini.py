@@ -133,7 +133,7 @@ def clarify(body, key, default):
     print("Gemini подтвердила параметры заявки.")
     material = {"медь": "медный ", "алюминий": "алюминиевый ", "": ""}[facts.material]
     description = material + ("провод" if "провод" in tokens else "кабель")
-    missing = ["марку кабеля"]
+    missing = []
     if facts.cores:
         description += f" на {facts.cores} " + ("жилы" if facts.cores in (2, 3, 4) else "жил")
     else:
@@ -146,5 +146,7 @@ def clarify(body, key, default):
         description += f" длиной {facts.meters} м"
     else:
         missing.append("длину в метрах")
+    if not missing:
+        return default
     question = ", ".join(missing[:-1]) + " и " + missing[-1] if len(missing) > 1 else missing[0]
     return f"Здравствуйте! Правильно понимаю, вам нужен {description}? Чтобы рассчитать стоимость, уточните, пожалуйста, {question}."

@@ -18,6 +18,15 @@ SEED = [
     ("ВВГнг 3×1,5", 63, 350, 50, 250),
     ("ПВС 2×1,5", 48, 0, 0, 0),
     ("КГ 3×4", 156, 150, 0, 50),
+    *[
+        (f"Медь {cores}×2,5 (Демо {manufacturer})", price, amount, 5, amount - 5)
+        for cores, base in ((3, 80), (6, 150))
+        for manufacturer, price, amount in (
+            ("А", base, 105),
+            ("Б", base + 10, 65),
+            ("В", base + 15, 17),
+        )
+    ],
 ]
 
 

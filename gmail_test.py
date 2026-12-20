@@ -14,6 +14,7 @@ from email.utils import make_msgid
 from pathlib import Path
 
 from gemini import MODEL, clarify
+from options import alternatives, request_specs, section_reply
 from quotes import quote
 from sources import SnapshotAgeError, init, snapshot
 from spam_review import SpamReview
@@ -51,7 +52,7 @@ def sender(msg, account):
     return origin.addr_spec
 
 
-def extract(raw, account):
+def extract(raw, account, pending=None):
     msg = BytesParser(policy=policy.default).parsebytes(raw)
     if msg.defects or any(
         k in msg
@@ -62,14 +63,18 @@ def extract(raw, account):
             "X-Auto-Response-Suppress",
             "Auto-Submitted",
             "Precedence",
-            "In-Reply-To",
-            "References",
             "Cc",
             "Resent-From",
         )
     ):
         return None
     buyer = sender(msg, account)
+    if pending:
+        expected, parent = pending
+        if buyer != expected or msg.get_all("In-Reply-To", []) != [parent]:
+            return None
+    elif "In-Reply-To" in msg or "References" in msg:
+        return None
     if not buyer:
         return None
     if len(msg.get_all("Subject", [])) > 1 or len(msg.get_all("Message-ID", [])) != 1:
@@ -95,21 +100,28 @@ def inbox(box):
     return int(box.response("UIDVALIDITY")[1][0])
 
 
-def wait_for_mail(box, account):
+def wait_for_mail(box, account, pending=None):
     validity = inbox(box)
     review = SpamReview(account, sender)
     start = int(box.response("UIDNEXT")[1][0])
-    print(
-        f"Отправьте новое письмо с другого адреса на {account}. Тема любая, можно оставить пустой. Проверяю также «Спам» за сутки.",
-        flush=True,
-    )
+    if pending:
+        start = 1
+        print("Ответьте на уточнение в той же цепочке, например 2,5 мм². Жду 10 минут.")
+    else:
+        print(
+            f"Отправьте новое письмо с другого адреса на {account}. Тема любая, можно оставить пустой. Проверяю также «Спам» за сутки.",
+            flush=True,
+        )
     until = time.monotonic() + 600
     while time.monotonic() < until:
         review.check(box)
         # Даже после сбоя проверки спама читаем заявки только из заново открытых входящих.
         if inbox(box) != validity:
             raise RuntimeError
-        code, ids = box.uid("search", None, f"UID {start}:* SMALLER 65536")
+        query = f"UID {start}:* SMALLER 65536"
+        if pending:
+            query += f' HEADER In-Reply-To "{pending[1]}"'
+        code, ids = box.uid("search", None, query)
         if code != "OK":
             raise RuntimeError
         for uid in sorted(map(int, ids[0].split())):
@@ -118,25 +130,44 @@ def wait_for_mail(box, account):
             code, data = box.uid("fetch", str(uid), "(X-GM-THRID X-GM-MSGID BODY.PEEK[])")
             if code != "OK" or not data or not isinstance(data[0], tuple):
                 raise RuntimeError
-            result = extract(data[0][1], account)
+            result = extract(data[0][1], account, pending)
             if result:
                 return result
-            review.review(data[0][1], data[0][0], "inbox")
+            if not pending:
+                review.review(data[0][1], data[0][0], "inbox")
             start = uid + 1
         time.sleep(10)
     return None
 
 
-def response(account, buyer, subject, key, body, source, router_key=""):
+def response(account, buyer, subject, key, body, source, router_key="", previous=None):
     msg = EmailMessage()
     msg["From"] = account
     msg["To"] = buyer
-    msg["Subject"] = "Re: " + subject
-    msg["Message-ID"] = make_msgid()
+    msg["Subject"] = subject if subject.lower().startswith("re:") else "Re: " + subject
+    msg["Message-ID"] = make_msgid(domain="gmail.com")
     msg["In-Reply-To"] = key
     msg["References"] = key
     msg["Auto-Submitted"] = "auto-replied"
+    facts = request_specs(body) if previous is None else previous
+    if previous is not None:
+        section = section_reply(body)
+        if not section:
+            raise SystemExit(
+                "Не удалось однозначно определить сечение. Передайте запрос менеджеру."
+            )
+        facts = previous.model_copy(update={"section": section})
+    if facts and facts.section:
+        msg.set_content(
+            "ТЕСТ · Вымышленные данные. Не является офертой.\n\n"
+            + alternatives(facts, snapshot(source))
+        )
+        return msg
     result = quote(body, lambda: snapshot(source))
+    if facts and result["status"] == "К менеджеру":
+        result["answer"] = (
+            f"Здравствуйте! Вам нужен кабель на {facts.cores} жил, длина {facts.meters} м. Уточните, пожалуйста, сечение каждой жилы в мм²."
+        )
     if router_key and not result["lines"]:
         result["answer"] = clarify(body, router_key, result["answer"])
     elif router_key:
@@ -187,6 +218,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", choices=["onec", "excel", "bitrix", "export"], default="onec")
     parser.add_argument("--send-once", action="store_true", help="Разрешить один тестовый ответ")
+    parser.add_argument("--dialog", action="store_true", help="Подтверждать каждый из двух ответов")
     parser.add_argument("--gemini", action="store_true")
     args = parser.parse_args()
     check_stock(args.source)
@@ -208,26 +240,34 @@ def main():
             raise SystemExit("Проверьте API-ключ OpenRouter. Ключ управления не используйте.")
     print("Подключаюсь к Gmail…")
     ctx = ssl.create_default_context()
-    with imaplib.IMAP4_SSL("imap.gmail.com", 993, ssl_context=ctx, timeout=20) as box:
-        box.login(account, password)
-        result = wait_for_mail(box, account)
-    if result is None:
-        print("За 10 минут подходящих писем не найдено.")
-        return
-    buyer, subject, key, body = result
-    print("Письмо получено. Проверяю заявку.")
-    msg = response(account, buyer, subject, key, body, args.source, router_key)
-    if not args.send_once:
-        print("Только просмотр. Отправки нет.\n", msg.get_content())
-        return
-    print(f"Получатель — {buyer}\n{msg.get_content()}")
-    if input("Если это ваш адрес, введите ДА для отправки одного ответа: ").strip() != "ДА":
-        print("Отправка отменена.")
-        return
-    with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ctx, timeout=20) as smtp:
-        smtp.login(account, password)
-        smtp.send_message(msg, from_addr=account, to_addrs=[buyer])
-    print("Gmail принял тестовый ответ.")
+    pending = previous = None
+    for _ in range(2 if args.dialog else 1):
+        with imaplib.IMAP4_SSL("imap.gmail.com", 993, ssl_context=ctx, timeout=20) as box:
+            box.login(account, password)
+            result = wait_for_mail(box, account, pending)
+        if result is None:
+            print("За 10 минут подходящих писем не найдено.")
+            return
+        buyer, subject, key, body = result
+        print("Письмо получено. Проверяю заявку.")
+        msg = response(account, buyer, subject, key, body, args.source, router_key, previous)
+        if not (args.send_once or args.dialog):
+            print("Только просмотр. Отправки нет.\n", msg.get_content())
+            return
+        print(f"Получатель — {buyer}\n{msg.get_content()}")
+        if input("Если это ваш адрес, введите ДА для отправки одного ответа: ").strip() != "ДА":
+            print("Отправка отменена.")
+            return
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ctx, timeout=20) as smtp:
+            smtp.login(account, password)
+            smtp.send_message(msg, from_addr=account, to_addrs=[buyer])
+        print("Gmail принял тестовый ответ.")
+        if pending or not args.dialog:
+            return
+        previous = request_specs(body)
+        if not previous or previous.section:
+            return
+        pending = buyer, str(msg["Message-ID"])
 
 
 if __name__ == "__main__":

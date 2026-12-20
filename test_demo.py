@@ -80,7 +80,7 @@ class Demo(unittest.TestCase):
             result = quote(text, loader)
             loader.assert_not_called()
             self.assertEqual(result, dict(lines=[], total=0, answer=MANAGER, status="К менеджеру"))
-        self.assertIn("Уточните марку", quote("Мне нужен медный кабель", [])["answer"])
+        self.assertIn("Уточните число", quote("Мне нужен медный кабель", [])["answer"])
 
     def test_model_contract(self):
         opener = MagicMock()
@@ -140,7 +140,7 @@ class Demo(unittest.TestCase):
     def test_import(self):
         path = self.root / "stock.json"
         path.write_text(json.dumps([x.model_dump() for x in self.items]), encoding="utf-8-sig")
-        self.assertEqual(install(path, self.root), 4)
+        self.assertEqual(install(path, self.root), len(self.items))
         self.assertEqual(snapshot("export", self.root), self.items)
         path.write_text("[]")
         with self.assertRaises(ValueError):
