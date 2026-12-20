@@ -234,6 +234,22 @@ class Gmail(unittest.TestCase):
             with self.assertRaises(ValueError):
                 supplier(path)
 
+    def test_cancel_before_smtp(self):
+        with (
+            patch("sys.argv", ["gmail_test.py", "--source", "excel", "--send-once"]),
+            patch("gmail_test.supplier", return_value=self.account),
+            patch("builtins.input", return_value=""),
+            patch("getpass.getpass", return_value="test"),
+            patch("imaplib.IMAP4_SSL"),
+            patch("gmail_test.wait_for_mail", return_value=(self.buyer, "<1@example.test>", ORDER)),
+            patch("gmail_test.init"),
+            patch("gmail_test.snapshot", return_value=[]),
+            patch("smtplib.SMTP_SSL") as smtp,
+            patch("builtins.print"),
+        ):
+            main()
+            smtp.assert_not_called()
+
     def test_gmail_offline(self):
         self.buyer = "buyer@company.example"
         self.m.replace_header("From", self.buyer)

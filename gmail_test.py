@@ -105,6 +105,7 @@ def wait_for_mail(box, account, subject):
             result = extract(data[0][1], account, subject)
             if result:
                 return result
+            print("Письмо пропущено. Проверьте отправителя, тему, формат и подпись DMARC.")
             start = int(uid) + 1
         time.sleep(10)
     return None
@@ -146,14 +147,9 @@ def main():
     account = supplier()
     print(f"Ящик для входящих и ответов: {account}")
     subject = "TEST-" + secrets.token_hex(6)
-    if (
-        args.send_once
-        and input(
-            f"Разрешить один ответ с {account} отправителю письма с тестовой темой? Введите ДА: "
-        )
-        != "ДА"
-    ):
-        return
+    if args.source == "excel":
+        snapshot("excel")
+        print("Тестовая таблица Excel загружена.")
     password = getpass.getpass("Пароль приложения поставщика (скрыт): ").replace(" ", "")
     ctx = ssl.create_default_context()
     with imaplib.IMAP4_SSL("imap.gmail.com", 993, ssl_context=ctx, timeout=20) as box:
@@ -167,6 +163,10 @@ def main():
     if not args.send_once:
         print("Только просмотр. Отправки нет.\n", msg.get_content())
         return
+    print(f"Получатель — {buyer}\n{msg.get_content()}")
+    if input("Если это ваш адрес, введите ДА для отправки одного ответа: ").strip() != "ДА":
+        print("Отправка отменена.")
+        return
     with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ctx, timeout=20) as smtp:
         smtp.login(account, password)
         smtp.send_message(msg, from_addr=account, to_addrs=[buyer])
@@ -176,6 +176,16 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except imaplib.IMAP4.error:
+        raise SystemExit(
+            "Ошибка IMAP. Проверьте адрес Gmail, пароль приложения и доступ к IMAP."
+        ) from None
+    except smtplib.SMTPAuthenticationError:
+        raise SystemExit("Gmail отклонил вход SMTP. Проверьте пароль приложения.") from None
+    except ValueError:
+        raise SystemExit(
+            "Проверьте адрес Gmail и свежесть data/stock.xlsx (до 24 часов)."
+        ) from None
     except (Exception, KeyboardInterrupt):
         raise SystemExit(
             "Тест остановлен. Проверьте ящики, пароль приложения, склад и сеть. До повтора проверьте отправленные."
