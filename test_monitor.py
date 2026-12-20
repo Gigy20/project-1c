@@ -110,3 +110,63 @@ class Monitor(unittest.TestCase):
             self.assertEqual(recipient(self.db, tg), 3)
             self.assertEqual(recipient(self.db, tg), 3)
         self.assertEqual(tg.call_args_list[2].kwargs["chat_id"], 3)
+
+    def test_scoped_menu(self):
+        from monitor import install_menu
+
+        tg = Mock()
+        install_menu(tg, 23)
+        commands, button = tg.call_args_list
+        self.assertEqual(commands.args, ("setMyCommands",))
+        self.assertEqual(commands.kwargs["scope"], {"type": "chat", "chat_id": 23})
+        self.assertEqual(
+            [x["command"] for x in commands.kwargs["commands"]],
+            ["start", "balance", "keys", "stats", "limits", "status", "help"],
+        )
+        self.assertEqual(button.args, ("setChatMenuButton",))
+        self.assertEqual(button.kwargs, dict(chat_id=23, menu_button={"type": "commands"}))
+
+    def test_private_commands(self):
+        from monitor import handle_message
+
+        get = Mock(side_effect=self.get)
+        for kind, chat, user in [("group", 3, 3), ("private", 4, 4), ("private", 3, 4)]:
+            msg = {"chat": {"type": kind, "id": chat}, "from": {"id": user}, "text": "/balance"}
+            handle_message(msg, 3, get, self.send, "OK")
+        self.send.assert_not_called()
+        get.assert_not_called()
+        self.rows[0].update(
+            usage=4, usage_daily=1, usage_weekly=2, usage_monthly=3, hash="secret-value"
+        )
+        for cmd, expected in [
+            ("balance", "$12.0000"),
+            ("stats", "$3.0000"),
+            ("keys", "$4.0000"),
+            ("limits", "70%"),
+            ("status", "OK"),
+            ("start", "/keys"),
+            ("help", "/limits"),
+        ]:
+            msg = {"chat": {"type": "private", "id": 3}, "from": {"id": 3}, "text": "/" + cmd}
+            handle_message(msg, 3, get, self.send, "OK")
+            self.assertIn(expected, self.send.call_args.args[0])
+            self.assertNotIn("secret-value", self.send.call_args.args[0])
+
+    def test_menu_updates(self):
+        from monitor import listen
+
+        tg = Mock(
+            return_value=[
+                {
+                    "update_id": 7,
+                    "message": {
+                        "chat": {"type": "private", "id": 3},
+                        "from": {"id": 3},
+                        "text": "/status",
+                    },
+                }
+            ]
+        )
+        with patch("monitor.time.monotonic", side_effect=[0, 1, 301, 302]):
+            self.assertEqual(listen(tg, 3, self.get, self.send, "OK", 6), 8)
+        self.send.assert_called_once()

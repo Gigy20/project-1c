@@ -59,11 +59,15 @@ def period(reset, now):
     return "all"
 
 
-def assess(row, now):
+def safe_name(row):
     name = " ".join(str(row.get("name") or "Без названия").split())[:80]
     if "sk-" in name.lower() or re.search(r"[a-zA-Z0-9_-]{32,}", name):
         name = "Скрытое название"
-    title = f"OpenRouter · {name}"
+    return name
+
+
+def assess(row, now):
+    title = f"OpenRouter · {safe_name(row)}"
     if row["limit"] is None:
         return (
             "unlimited",
@@ -185,6 +189,121 @@ def recipient(db, tg):
     return chat
 
 
+COMMANDS = {
+    "start": "Главное меню",
+    "balance": "Баланс OpenRouter",
+    "keys": "Активные ключи и расходы",
+    "stats": "Расходы за день, неделю и месяц",
+    "limits": "Лимиты и остатки по ключам",
+    "status": "Последняя проверка",
+    "help": "Помощь",
+}
+
+
+def install_menu(tg, chat):
+    tg(
+        "setMyCommands",
+        scope={"type": "chat", "chat_id": chat},
+        commands=[{"command": key, "description": label} for key, label in COMMANDS.items()],
+    )
+    tg("setChatMenuButton", chat_id=chat, menu_button={"type": "commands"})
+
+
+def key_line(row, limits):
+    name = safe_name(row)
+    if not limits:
+        usage = row.get("usage")
+        return f"{name} · " + (
+            f"${Decimal(usage):.4f}" if usage is not None else "расход неизвестен"
+        )
+    if row["limit"] is None:
+        return f"{name} · без лимита"
+    reset = {"daily": "сутки", "weekly": "неделя", "monthly": "месяц", None: "без сброса"}.get(
+        row.get("limit_reset"), ""
+    )
+    cap = Decimal(row["limit"])
+    if cap == 0:
+        return f"{name} · лимит $0"
+    left = Decimal(row["limit_remaining"])
+    return f"{name} · {int(100 * (cap - left) / cap)}% из ${cap:g} ({reset}), осталось ${max(left, 0):.4f}"
+
+
+def answer(command, get, status):
+    if command in ("start", "help"):
+        return "OpenRouter · Нажмите «Меню» или выберите команду.\n" + "\n".join(
+            f"/{k} — {v}" for k, v in COMMANDS.items()
+        )
+    if command == "status":
+        return status + "\nАвтопроверка каждые 5 минут."
+    if command == "balance":
+        data = get("credits")["data"]
+        balance = Decimal(data["total_credits"]) - Decimal(data["total_usage"])
+        return f"Баланс OpenRouter · ${balance:.4f}\nhttps://openrouter.ai/settings/credits"
+    rows = list(keys(get))
+    if not rows:
+        return "Нет активных ключей."
+    if command == "stats":
+        lines = ["Расходы активных ключей по данным OpenRouter"]
+        for field, label in (
+            ("usage_daily", "Сегодня"),
+            ("usage_weekly", "Эта неделя"),
+            ("usage_monthly", "Этот месяц"),
+        ):
+            amount = "нет полных данных"
+            if all(row.get(field) is not None for row in rows):
+                amount = f"${sum(Decimal(row[field]) for row in rows):.4f}"
+            lines.append(f"{label} · {amount}")
+    else:
+        lines = ["Лимиты" if command == "limits" else "Расход за всё время по активным ключам"]
+        lines.extend(key_line(row, command == "limits") for row in rows)
+    return "\n".join(lines)
+
+
+def handle_message(msg, chat, get, send, status):
+    target = msg.get("chat", {})
+    if (
+        target.get("type") != "private"
+        or target.get("id") != chat
+        or msg.get("from", {}).get("id") != chat
+    ):
+        return
+    text = msg.get("text", "").strip()
+    if not text.startswith("/") or text[1:] not in COMMANDS:
+        return
+    try:
+        reply = answer(text[1:], get, status)
+    except Exception:
+        reply = "Не удалось получить данные OpenRouter. Проверьте доступы и повторите запрос."
+    while len(reply) > 1900:
+        cut = reply.rfind("\n", 0, 1900)
+        if cut <= 0:
+            cut = 1900
+        send(reply[:cut])
+        reply = reply[cut:].lstrip("\n")
+    send(reply)
+
+
+def listen(tg, chat, get, send, status, offset):
+    deadline = time.monotonic() + 300
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            updates = tg(
+                "getUpdates",
+                offset=offset,
+                timeout=min(20, max(1, int(remaining))),
+                allowed_updates=["message"],
+            )
+            for update in updates:
+                offset = update["update_id"] + 1
+                handle_message(update.get("message", {}), chat, get, send, status)
+                if time.monotonic() >= deadline:
+                    break
+        except Exception:
+            print("Ошибка Telegram. Повтор через 5 секунд.", flush=True)
+            time.sleep(5)
+    return offset
+
+
 def run(db, get, tg, low, once):
     chat = recipient(db, tg)
 
@@ -199,7 +318,17 @@ def run(db, get, tg, low, once):
         )
 
     previous = None
+    offset = 0
+    installed = False
     while True:
+        if not once and not installed:
+            try:
+                install_menu(tg, chat)
+                installed = True
+            except Exception:
+                print(
+                    "Не удалось обновить меню Telegram. Повтор при следующей проверке.", flush=True
+                )
         count, errors = poll(db, get, send, low, datetime.now(UTC))
         status = (
             "OpenRouter · Число активных ключей неизвестно."
@@ -217,7 +346,8 @@ def run(db, get, tg, low, once):
                 print("Не удалось уведомить Telegram.", flush=True)
         if once:
             return
-        time.sleep(300)
+        status += datetime.now(UTC).strftime("\nПроверено %d.%m.%Y в %H:%M UTC.")
+        offset = listen(tg, chat, get, send, status, offset)
 
 
 def main():
