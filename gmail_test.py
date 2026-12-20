@@ -13,6 +13,7 @@ from email.parser import BytesParser
 from email.utils import make_msgid
 from pathlib import Path
 
+from gemini import MODEL, clarify
 from quotes import quote
 from sources import SnapshotAgeError, init, snapshot
 from spam_review import SpamReview
@@ -126,7 +127,7 @@ def wait_for_mail(box, account):
     return None
 
 
-def response(account, buyer, subject, key, body, source):
+def response(account, buyer, subject, key, body, source, router_key=""):
     msg = EmailMessage()
     msg["From"] = account
     msg["To"] = buyer
@@ -136,6 +137,10 @@ def response(account, buyer, subject, key, body, source):
     msg["References"] = key
     msg["Auto-Submitted"] = "auto-replied"
     result = quote(body, lambda: snapshot(source))
+    if router_key and not result["lines"]:
+        result["answer"] = clarify(body, router_key, result["answer"])
+    elif router_key:
+        print("Точная позиция найдена локально. Запрос к Gemini не нужен.")
     header = (
         "ТЕСТ · Коммерческое предложение на вымышленных данных. Не является офертой.\n\n"
         if result["lines"]
@@ -182,6 +187,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", choices=["onec", "excel", "bitrix", "export"], default="onec")
     parser.add_argument("--send-once", action="store_true", help="Разрешить один тестовый ответ")
+    parser.add_argument("--gemini", action="store_true")
     args = parser.parse_args()
     check_stock(args.source)
     try:
@@ -192,6 +198,14 @@ def main():
         ) from None
     print(f"Ящик для входящих и ответов: {account}")
     password = app_password()
+    router_key = ""
+    if args.gemini:
+        print(
+            f"OpenRouter · {MODEL}. Только тестовые заявки. Передаются отобранные слова и параметры товара."
+        )
+        router_key = getpass.getpass("Обычный API-ключ OpenRouter (скрыт, Enter без ИИ): ").strip()
+        if router_key and not re.fullmatch(r"sk-or-[A-Za-z0-9_-]{20,}", router_key):
+            raise SystemExit("Проверьте API-ключ OpenRouter. Ключ управления не используйте.")
     print("Подключаюсь к Gmail…")
     ctx = ssl.create_default_context()
     with imaplib.IMAP4_SSL("imap.gmail.com", 993, ssl_context=ctx, timeout=20) as box:
@@ -202,7 +216,7 @@ def main():
         return
     buyer, subject, key, body = result
     print("Письмо получено. Проверяю заявку.")
-    msg = response(account, buyer, subject, key, body, args.source)
+    msg = response(account, buyer, subject, key, body, args.source, router_key)
     if not args.send_once:
         print("Только просмотр. Отправки нет.\n", msg.get_content())
         return
