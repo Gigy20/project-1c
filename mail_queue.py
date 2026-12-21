@@ -1,6 +1,7 @@
 """One local SQLite journal per supplier. Gmail remains the source of message bodies."""
 
 import hashlib
+import json
 import random
 import re
 import sqlite3
@@ -8,6 +9,30 @@ import time
 from datetime import datetime
 from email.utils import parsedate_to_datetime
 from pathlib import Path
+
+COPY_WINDOW = 300
+
+
+class Duplicate(Exception):
+    """Already handled. Do not turn this into a manual-review notification."""
+
+
+def received_at(metadata):
+    # INTERNALDATE comes from Gmail. Never use a sender-controlled Date header.
+    match = re.search(rb'INTERNALDATE "([^"]+)"', metadata)
+    if match:
+        try:
+            date = parsedate_to_datetime(match[1].decode("ascii").replace("-", " ", 2))
+            if date.tzinfo:
+                return date.timestamp()
+        except (ValueError, TypeError, OverflowError, OSError):
+            pass
+    return time.time()
+
+
+def fingerprint(buyer, subject, body, parent):
+    lines = [" ".join(line.split()) for line in body.splitlines() if line.strip()]
+    return token(json.dumps([buyer, subject, lines, parent]))
 
 
 class Retry(Exception):
@@ -46,7 +71,9 @@ def token(value):
 
 
 class Journal:
-    def __init__(self, folder, account, source, automatic=False):
+    def __init__(self, folder, account, source, automatic=False, *, single=False):
+        self.single = single
+        self.minimum = 0
         self.path = Path(folder) / f"mail-{token(account)}.db"
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(self.path, timeout=1)
@@ -64,6 +91,11 @@ class Journal:
                 attempts INTEGER DEFAULT 0,identity TEXT UNIQUE,owner TEXT,
                 parent TEXT UNIQUE,reply TEXT UNIQUE,context BLOB);
             CREATE INDEX IF NOT EXISTS ready ON jobs(state,due,uid);
+            CREATE TABLE IF NOT EXISTS requests(
+                uid INTEGER PRIMARY KEY, digest TEXT NOT NULL, received REAL NOT NULL);
+            CREATE INDEX IF NOT EXISTS copies ON requests(digest,received);
+            CREATE TABLE IF NOT EXISTS notices(
+                uid INTEGER, event TEXT, PRIMARY KEY(uid,event));
             CREATE TABLE IF NOT EXISTS limits(
               name TEXT PRIMARY KEY, since REAL, used INTEGER, pause REAL DEFAULT 0);
             COMMIT;
@@ -77,34 +109,44 @@ class Journal:
 
     def start(self, validity, first):
         row = self.db.execute("SELECT validity,cursor,mode FROM inbox").fetchone()
-        if row:
-            if row[0] != validity or row[2] != self.mode:
-                raise SystemExit(
-                    "Изменился UIDVALIDITY, режим или источник. Остановлено до ручной сверки очереди."
-                )
-            return row[1]
+        if row and (row[0] != validity or row[2] != self.mode):
+            raise SystemExit(
+                "Изменился UIDVALIDITY, режим или источник. Остановлено до ручной сверки очереди."
+            )
+        # One-shot runs see only fresh mail and never advance the dialog cursor.
+        if self.single:
+            self.minimum = self.minimum or first
         with self.db:
-            self.db.execute("INSERT INTO inbox VALUES(?,?,?)", (validity, first, self.mode))
-        return first
+            if not row:
+                self.db.execute(
+                    "INSERT INTO inbox VALUES(?,?,?)",
+                    (validity, None if self.single else first, self.mode),
+                )
+            elif row[1] is None and not self.single:
+                self.db.execute("UPDATE inbox SET cursor=?", (first,))
+        return self.minimum or (row[1] if row and row[1] is not None else first)
 
     def enqueue(self, ids):
         if not ids:
             return
         with self.db:
             self.db.executemany("INSERT OR IGNORE INTO jobs(uid) VALUES(?)", ((i,) for i in ids))
-            self.db.execute("UPDATE inbox SET cursor=max(cursor,?)", (max(ids) + 1,))
+            if not self.single:
+                self.db.execute("UPDATE inbox SET cursor=max(cursor,?)", (max(ids) + 1,))
 
     def ready(self):
         row = self.db.execute(
-            "SELECT uid FROM jobs WHERE state='queued' AND due<=? ORDER BY uid LIMIT 1",
-            (time.time(),),
+            "SELECT uid FROM jobs WHERE state='queued' AND due<=? AND uid>=? ORDER BY uid LIMIT 1",
+            (time.time(), self.minimum),
         ).fetchone()
         self.uid = row[0] if row else None
         return self.uid
 
     def pending(self):
         return (
-            self.db.execute("SELECT 1 FROM jobs WHERE state='queued' LIMIT 1").fetchone()
+            self.db.execute(
+                "SELECT 1 FROM jobs WHERE state='queued' AND uid>=? LIMIT 1", (self.minimum,)
+            ).fetchone()
             is not None
         )
 
@@ -132,32 +174,75 @@ class Journal:
                     "DELETE FROM limits WHERE name LIKE 'sender/%' AND since<?", (now - 120,)
                 )
 
-    def claim(self, buyer, key, parent):
-        owner = token(buyer.lower())
+    def is_copy(self, identity, digest, received):
+        if self.db.execute(
+            "SELECT 1 FROM jobs WHERE identity=? AND uid!=?", (identity, self.uid)
+        ).fetchone():
+            return True
+        return (
+            self.db.execute(
+                """SELECT 1 FROM requests r JOIN jobs j ON j.uid=r.uid
+               WHERE r.digest=? AND r.uid!=? AND r.received BETWEEN ? AND ?
+               AND j.state IN ('queued','sending','sent','review') LIMIT 1""",
+                (digest, self.uid, received - COPY_WINDOW, received + COPY_WINDOW),
+            ).fetchone()
+            is not None
+        )
+
+    def claim(self, mail, parent, metadata):
+        buyer, subject, key, body = mail
         identity = token(buyer + "\0" + key)
         previous = self.db.execute("SELECT identity FROM jobs WHERE uid=?", (self.uid,)).fetchone()[
             0
         ]
         if previous:
             return previous == identity
+        digest = fingerprint(buyer, subject, body, parent)
+        received = received_at(metadata)
+        if self.is_copy(identity, digest, received):
+            # Remember the copy's Message-ID as well, without extending the time window.
+            with self.db:
+                self.db.execute(
+                    "UPDATE OR IGNORE jobs SET identity=?,state='ignored' WHERE uid=?",
+                    (identity, self.uid),
+                )
+            raise Duplicate
+        self.rate("inbox", 30, reserve=False)
+        self.rate("sender/" + token(buyer.lower()), 5)
+        self.rate("inbox", 30)
         try:
-            self.rate("inbox", 30, reserve=False)
-            self.rate("sender/" + owner, 5)
-            self.rate("inbox", 30)
             with self.db:
                 self.db.execute(
                     "UPDATE jobs SET identity=?,owner=?,parent=? WHERE uid=?",
                     (identity, token(buyer), parent or None, self.uid),
                 )
+                self.db.execute("INSERT INTO requests VALUES(?,?,?)", (self.uid, digest, received))
         except sqlite3.IntegrityError:
             return False
         return True
 
+    def notifier(self, send):
+        # Capture the event before SMTP clears self.uid. A Telegram timeout can
+        # happen after delivery, so commit the marker before the external call.
+        uid = self.uid
+        if not send or not uid:
+            return send
+
+        def once(text):
+            with self.db:
+                first = self.db.execute(
+                    "INSERT OR IGNORE INTO notices VALUES(?,?)", (uid, token(text))
+                ).rowcount
+            if first:
+                return send(f"Письмо №{uid} · {text}")
+            return False
+
+        return once
+
     def context(self, parent, buyer):
         row = self.db.execute(
-            """SELECT context FROM jobs WHERE state='sent' AND reply=? AND owner=?
-            AND NOT EXISTS(SELECT 1 FROM jobs WHERE parent=? AND uid!=?)""",
-            (parent, token(buyer), parent, self.uid),
+            """SELECT context FROM jobs WHERE state='sent' AND reply=? AND owner=?""",
+            (parent, token(buyer)),
         ).fetchone()
         return row[0] if row else None
 
@@ -172,9 +257,12 @@ class Journal:
 
     def sending(self, reply, context):
         with self.db:
-            self.db.execute(
-                "UPDATE jobs SET state='sending',reply=?,context=? WHERE uid=?",
-                (reply, context, self.uid),
+            return (
+                self.db.execute(
+                    "UPDATE jobs SET state='sending',reply=?,context=? WHERE uid=? AND state='queued'",
+                    (reply, context, self.uid),
+                ).rowcount
+                == 1
             )
 
     def delay(self, exc):

@@ -179,6 +179,8 @@ class Gmail(unittest.TestCase):
     buyer = "buyer.test@gmail.com"
 
     def setUp(self):
+        path = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch("gmail_test.ROOT", path))
         m = EmailMessage()
         m["From"] = self.buyer
         m["To"] = self.account

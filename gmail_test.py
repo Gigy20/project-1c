@@ -23,7 +23,7 @@ from pydantic import TypeAdapter
 
 from dialogue import Dialogue
 from gemini import active_queue, clarify
-from mail_queue import Journal, Retry, Throttled, backoff
+from mail_queue import Duplicate, Journal, Retry, Throttled, backoff
 from options import fresh_text, request_specs
 from quotes import MANAGER, quote
 from reservations import Book, Line, StockConflict, manage, staff_approval
@@ -165,7 +165,7 @@ class Mailbox:
             return Conversation(number, self.account, buyer, dialog, refs)
         return None
 
-    def receive(self, raw):
+    def receive(self, raw, metadata=b""):
         msg = BytesParser(policy=policy.default).parsebytes(raw)
         parent = str(msg.get("In-Reply-To", ""))
         thread = self.resume(msg, parent)
@@ -179,7 +179,7 @@ class Mailbox:
         if self.journal and self.journal.uid:
             if self.automatic and not thread and not candidate(msg):
                 return None
-            if not self.journal.claim(buyer, key, parent):
+            if not self.journal.claim(mail, parent, metadata):
                 return None
             return mail, thread or Conversation(self.journal.uid, self.account, buyer)
         if (buyer, key) in self.seen or key in self.waiting:
@@ -264,6 +264,8 @@ def poll(box, mailbox, review):
         raise imaplib.IMAP4.abort("search")
     batch = sorted(i for i in map(int, ids[0].split()) if i >= mailbox.cursor)[:100]
     if journal:
+        if journal.single:
+            batch = batch[:1]
         journal.enqueue(batch)
         if batch:
             mailbox.cursor = batch[-1] + 1
@@ -287,6 +289,8 @@ def fetch_ready(box, mailbox, review):
             if result:
                 return result
             journal.finish("ignored")
+        except Duplicate:
+            journal.finish("ignored")
         except Throttled as exc:
             journal.delay(exc)
         except (ValueError, LookupError, RecursionError):
@@ -297,13 +301,13 @@ def fetch_ready(box, mailbox, review):
 
 
 def fetch_one(box, mailbox, review, uid):
-    code, data = box.uid("fetch", str(uid), "(X-GM-THRID X-GM-MSGID BODY.PEEK[])")
+    code, data = box.uid("fetch", str(uid), "(X-GM-THRID X-GM-MSGID INTERNALDATE BODY.PEEK[])")
     if code != "OK":
         raise imaplib.IMAP4.abort("fetch")
     if not data or not isinstance(data[0], tuple):
         raise ValueError("UID больше недоступен")
     meta, raw = data[0]
-    result = mailbox.receive(raw)
+    result = mailbox.receive(raw, meta)
     if not result:
         review.review(raw, meta, "inbox")
     return result
@@ -523,7 +527,9 @@ def service_credentials(gemini):
 def run_mail(args, account, password, router_key, notify):
     ctx = ssl.create_default_context()
     storage = (
-        closing(Journal(ROOT, account, args.source, args.service)) if args.dialog else nullcontext()
+        closing(Journal(ROOT, account, args.source, args.service, single=args.send_once))
+        if args.dialog or args.send_once
+        else nullcontext()
     )
     with storage as journal:
         failures = 0
@@ -578,13 +584,6 @@ def send_decision(dialog, notify, ledger, buyer):
 
 def handle_inbox(box, ctx, args, account, password, router_key, notify, journal):
     mailbox = Mailbox(account, journal=journal, automatic=args.service)
-    ledger = Book(
-        ROOT,
-        account,
-        args.source,
-        lambda: snapshot(args.source),
-        approve=lambda buyer, lines, requested: staff_approval(buyer, lines, requested, notify),
-    )
     if args.dialog and not args.service:
         print("Учебный резерв требует одобрения. Отправка письма подтверждается отдельно.")
     while True:
@@ -597,7 +596,17 @@ def handle_inbox(box, ctx, args, account, password, router_key, notify, journal)
                 notify("Ожидание писем завершено. Для новой проверки запустите Start-Gmail.cmd.")
             return
         current = journal if journal and journal.uid else None
-        action = attempt(result, mailbox, ledger, args, router_key, notify, current, ctx, password)
+        alert = current.notifier(notify) if current else notify
+        ledger = Book(
+            ROOT,
+            account,
+            args.source,
+            lambda: snapshot(args.source),
+            approve=lambda buyer, lines, requested, alert=alert: staff_approval(
+                buyer, lines, requested, alert
+            ),
+        )
+        action = attempt(result, mailbox, ledger, args, router_key, alert, current, ctx, password)
         if action == "stop" or not args.dialog:
             return
 
@@ -665,7 +674,7 @@ def process(result, mailbox, ledger, args, router_key, notify, journal, ctx, pas
         )
         decision = send_decision(dialog, notify, ledger, buyer)
         if decision != "send":
-            if journal and decision == "skip":
+            if journal and (decision == "skip" or args.send_once):
                 journal.finish("skipped")
             return decision
     if journal:
@@ -685,8 +694,9 @@ def deliver(ctx, account, password, buyer, msg, thread, journal):
     try:
         with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ctx, timeout=20) as smtp:
             smtp.login(account, password)
-            if journal:
-                journal.sending(str(msg["Message-ID"]), save_context(thread, msg))
+            if journal and not journal.sending(str(msg["Message-ID"]), save_context(thread, msg)):
+                print("Отправка уже зарегистрирована. Повтор пропущен.")
+                return False
             started = True
             smtp.send_message(msg, from_addr=account, to_addrs=[buyer])
             accepted = True

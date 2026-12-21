@@ -22,7 +22,7 @@ class Recovery(unittest.TestCase):
         )
         self.box.uid.side_effect = self.imap
         self.enterContext(patch("gmail_test.ROOT", self.root))
-        self.enterContext(patch("gmail_test.SpamReview"))
+        self.review = self.enterContext(patch("gmail_test.SpamReview")).return_value.review
         self.enterContext(patch("builtins.print"))
         self.enterContext(patch("time.sleep"))
         self.enterContext(patch("gmail_test.time.monotonic", side_effect=range(0, 100000, 100)))
@@ -40,12 +40,12 @@ class Recovery(unittest.TestCase):
             return "OK", [" ".join(str(i) for i in self.messages if i >= start).encode()]
         return "OK", [(b"", self.messages[int(args[0])])]
 
-    def session(self, key=""):
+    def session(self, key="", notify=None):
         with (
             patch("builtins.input", return_value="да"),
             patch("gmail_test.snapshot", return_value=[]),
         ):
-            gm.run_mail(self.args, ACCOUNT, "dummy", key, None)
+            gm.run_mail(self.args, ACCOUNT, "dummy", key, notify)
 
     def test_downtime(self):
         self.session()
@@ -168,7 +168,9 @@ class Recovery(unittest.TestCase):
     def test_burst(self):
         self.session()
         for i in range(1, 8):
-            self.messages[i] = letter(A if i <= 6 else B, str(i), ORDER_A)
+            self.messages[i] = letter(
+                A if i <= 6 else B, str(i), ORDER_A.replace("20", str(20 + i))
+            )
         with patch("time.time", return_value=2000000000) as clock:
             with (
                 patch("time.sleep", side_effect=KeyboardInterrupt),
@@ -337,3 +339,139 @@ class Recovery(unittest.TestCase):
         sent = [call.kwargs["to_addrs"][0] for call in self.smtp.send_message.call_args_list]
         self.assertCountEqual(sent, recipients)
         self.assertEqual(self.states(), ["sent"] * 100)
+
+    def test_copy_after_restart_and_different_buyer(self):
+        self.session()
+        notify = Mock()
+        self.messages[1] = letter(A, "one", ORDER_A)
+        self.session(notify=notify)
+        self.messages[2] = letter(A, "two", ORDER_A.replace(" ", "   "))
+        self.messages[3] = letter(B, "three", ORDER_A)
+        self.session(notify=notify)
+        self.assertEqual(
+            [c.kwargs["to_addrs"] for c in self.smtp.send_message.call_args_list], [[A], [B]]
+        )
+        self.assertEqual(sum("Письмо №" in c.args[0] for c in notify.call_args_list), 4)
+        self.review.assert_not_called()
+
+    def test_no_repeat_on_interrupted_preview(self):
+        self.session()
+        notify = Mock()
+        self.messages[1] = letter(A, "one", ORDER_A)
+        with (
+            patch("gmail_test.send_decision", side_effect=KeyboardInterrupt),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            self.session(notify=notify)
+        self.session(notify=notify)
+        self.smtp.send_message.assert_called_once()
+        self.assertEqual(sum("Письмо №" in c.args[0] for c in notify.call_args_list), 2)
+        self.assertIn("Подготовлен", notify.call_args_list[0].args[0])
+        self.assertIn("Gmail принял", notify.call_args_list[1].args[0])
+
+    def test_smtp_retry_sends_only_one_preview_notice(self):
+        self.session()
+        notify = Mock()
+        self.messages[1] = letter(A, "one", ORDER_A)
+        self.smtp.send_message.side_effect = [gm.smtplib.SMTPDataError(451, b"later"), None]
+        with patch("time.time", return_value=2000000000) as clock:
+            with (
+                patch("time.sleep", side_effect=KeyboardInterrupt),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                self.session(notify=notify)
+            self.messages[2] = letter(A, "two", ORDER_A)
+            clock.return_value += 20
+            self.session(notify=notify)
+        self.assertEqual(self.states(), ["sent", "ignored"])
+        calls = [c.args[0] for c in notify.call_args_list]
+        self.assertEqual(sum("Подготовлен" in c for c in calls), 1)
+        self.assertEqual(sum("Gmail принял" in c for c in calls), 1)
+
+    def test_same_text_changed_subject_or_quantity(self):
+        self.session()
+        self.messages[1] = letter(A, "a", ORDER_A)
+        self.messages[2] = letter(A, "b", ORDER_A.replace("20", "30"))
+        self.messages[3] = letter(A, "c", ORDER_A).replace(b"Subject: ", b"Subject: 2 ")
+        self.session()
+        self.assertEqual(self.states(), ["sent"] * 3)
+
+    def test_receipt_time_during_downtime(self):
+        self.session()
+        for uid in range(1, 4):
+            self.messages[uid] = letter(A, str(uid), ORDER_A)
+
+        def timed(op, *args):
+            if op == "search":
+                return self.imap(op, *args)
+            uid = int(args[0])
+            minute = {1: 0, 2: 4, 3: 6}[uid]
+            meta = f'1 (INTERNALDATE " 1-Jan-2026 10:{minute:02}:00 +0800" BODY[] {{300}}'.encode()
+            return "OK", [(meta, self.messages[uid])]
+
+        self.box.uid.side_effect = timed
+        self.session()
+        self.assertEqual(self.states(), ["sent", "ignored", "sent"])
+
+    def test_identical_followups_in_separate_chains(self):
+        self.session()
+        self.messages[1] = letter(A, "a", ORDER_A)
+        self.messages[2] = letter(A, "b", ORDER_A.replace("20", "30"))
+        self.session()
+        first, second = [c.args[0]["Message-ID"] for c in self.smtp.send_message.call_args_list]
+        self.messages[3] = letter(A, "c", "2,5", first)
+        self.messages[4] = letter(A, "d", "2,5", second)
+        self.messages[5] = letter(A, "e", "2,5", first)
+        self.session()
+        self.assertEqual(self.states(), ["sent"] * 4 + ["ignored"])
+        self.review.assert_not_called()
+
+    def test_once_does_not_repeat_or_advance_dialog(self):
+        self.session()
+        self.messages[1] = letter(A, "one", ORDER_A)
+        self.session()
+        self.messages[2] = letter(B, "two", ORDER_A)
+        self.args.dialog = False
+        self.args.send_once = True
+
+        def arrival(op, *args):
+            if op == "search":
+                self.messages[3] = letter(A, "copy", ORDER_A)
+                self.messages[4] = letter(A, "other", ORDER_A.replace("20", "35"))
+            return self.imap(op, *args)
+
+        self.box.uid.side_effect = arrival
+        self.session()
+        self.assertEqual(self.states(), ["sent", "ignored", "sent"])
+        self.args.dialog = True
+        self.args.send_once = False
+        self.session()
+        self.assertEqual(self.states(), ["sent", "sent", "ignored", "sent"])
+        self.assertEqual(self.smtp.send_message.call_count, 3)
+
+    def test_sending_guard_and_ambiguous_manager_delivery(self):
+        with closing(gm.Journal(self.root, ACCOUNT, "excel")) as journal:
+            journal.start(5, 1)
+            journal.enqueue([1])
+            journal.ready()
+            notify = Mock(side_effect=TimeoutError)
+            with self.assertRaises(TimeoutError):
+                journal.notifier(notify)("Событие")
+            self.assertTrue(journal.sending("<1@gmail.com>", None))
+            self.assertFalse(journal.sending("<2@gmail.com>", None))
+        with closing(gm.Journal(self.root, ACCOUNT, "excel")) as journal:
+            journal.uid = 1
+            notify.side_effect = None
+            journal.notifier(notify)("Событие")
+            notify.assert_called_once()
+            self.assertFalse(journal.sending("<3@gmail.com>", None))
+
+    def test_copies_in_automatic_mode(self):
+        self.args.service = True
+        self.session()
+        self.messages[1] = letter(A, "a", "Нужен кабель")
+        self.messages[2] = letter(A, "b", "Нужен кабель")
+        self.messages[3] = letter(B, "c", "Нужен кабель")
+        self.session()
+        self.assertEqual(self.states(), ["sent", "ignored", "sent"])
+        self.assertEqual(self.smtp.send_message.call_count, 2)
