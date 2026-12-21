@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from http.client import HTTPException
 
 from gemini import Details, Topic, structured
-from options import format_offer, fresh_text, matching, section_reply
+from options import confirmation_and_text, format_offer, fresh_text, matching, section_reply
 from quotes import manager_contact, money
 
 FIELDS = {"изоляц": "insulation", "дымов": "smoke", "гиб": "flexibility"}
@@ -70,6 +70,14 @@ class Dialogue:
     offered: tuple[str, ...] = ()
     history: list[tuple[str, tuple[str, ...]]] = field(default_factory=list)
     closed: bool = False
+    needs_confirmation: bool = False
+    pending_section: str = ""
+
+    def remember_section_question(self, facts):
+        # Свободная формулировка прошла сверку полей, но не строгий разбор всей заявки.
+        if self.facts is None:
+            self.facts = facts
+            self.needs_confirmation = True
 
     def handoff(self, reason=""):
         self.closed = True
@@ -85,16 +93,34 @@ class Dialogue:
         self.history.append(("price", ()))
         return format_offer(self.facts, rows)
 
+    def complete_section(self, body, items, facts):
+        confirmed, rest = confirmation_and_text(body)
+        if confirmed and not rest:
+            if not self.pending_section:
+                self.needs_confirmation = False
+                return "Спасибо за подтверждение! Подскажите, пожалуйста, какое сечение у каждой жилы в мм²?"
+            section = self.pending_section
+        else:
+            section = section_reply(rest)
+        if not section:
+            return self.handoff()
+        if self.needs_confirmation and not confirmed:
+            self.pending_section = section
+            return (
+                f"Проверьте, пожалуйста, параметры кабеля. Длина — {facts.meters} м, "
+                f"число жил — {facts.cores}, сечение каждой — {section.replace('.', ',')} мм². Всё верно?"
+            )
+        self.needs_confirmation = False
+        self.pending_section = ""
+        self.facts = facts.model_copy(update={"section": section})
+        return self.offer(items)
+
     def follow(self, body, items, key):
         facts = self.facts
         if not facts or self.closed:
             raise ValueError
         if not facts.section:
-            section = section_reply(body)
-            if not section:
-                return self.handoff()
-            self.facts = facts.model_copy(update={"section": section})
-            return self.offer(items)
+            return self.complete_section(body, items, facts)
         text = " ".join(fresh_text(body).lower().replace("ё", "е").split())
         if re.search(r"\d|@|https?:|четверт|пятого|последн", text):
             return self.handoff()

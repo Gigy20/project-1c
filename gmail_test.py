@@ -169,7 +169,9 @@ def response(account, buyer, subject, key, body, source, router_key="", previous
             f"Здравствуйте! Правильно понимаю, вам нужен {material}кабель длиной {facts.meters} м (число жил — {facts.cores})? Уточните, пожалуйста, сечение каждой жилы в мм²."
         )
     if router_key and not result["lines"]:
-        result["answer"] = clarify(body, router_key, result["answer"])
+        result["answer"] = clarify(
+            body, router_key, result["answer"], on_section_question=state.remember_section_question
+        )
     elif router_key:
         print("Точная позиция найдена локально. Запрос к Gemini не нужен.")
     header = (
@@ -314,7 +316,10 @@ def run_mail(args, account, password, router_key, notify):
         print("Gmail принял тестовый ответ.")
         if notify:
             notify("Gmail принял тестовый ответ.")
-        if not args.dialog or not dialog.facts or dialog.closed:
+        if not args.dialog:
+            return
+        if not dialog.facts or dialog.closed:
+            print("Диалог завершён. Для новой заявки запустите Start-Gmail.cmd заново.")
             return
         references.append(str(msg["Message-ID"]))
         pending = buyer, str(msg["Message-ID"])

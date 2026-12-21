@@ -120,3 +120,64 @@ class ConversationTest(unittest.TestCase):
             )
         self.assertIn("ПВХ", sent[2].args[0].get_content())
         self.assertIn("1 600 ₽", sent[3].args[0].get_content())
+
+    def test_confirm_without_section_keeps_gemini_dialog_open(self):
+        from gemini import product
+
+        first = "Здравствуйте! Хотел узнать цену на медный шестижильный кабель 20 метров."
+        facts = product(first)[1]
+        texts = [first, "Да, это так.\n\n> цена 2,5 мм²", "2,5 мм²", "А чем отличаются?"]
+        mail = [
+            ("client@example.test", "Запрос", f"<{i}@example.test>", body)
+            for i, body in enumerate(texts)
+        ]
+        with (
+            patch("sys.argv", ["gmail_test.py", "--source", "excel", "--dialog", "--gemini"]),
+            patch("gmail_test.supplier", return_value="test@gmail.com"),
+            patch("gmail_test.app_password", return_value="dummy"),
+            patch("gmail_test.check_stock"),
+            patch("gmail_test.setup", return_value=("dummy", None)),
+            patch("gemini.extract", return_value=facts),
+            patch("gmail_test.snapshot", return_value=self.items),
+            patch("gmail_test.wait_for_mail", side_effect=mail) as wait,
+            patch("imaplib.IMAP4_SSL"),
+            patch("smtplib.SMTP_SSL") as smtp,
+            patch("builtins.input", side_effect=["да", "да", "да", "нет"]),
+            patch("builtins.print"),
+        ):
+            main()
+        sent = smtp.return_value.__enter__.return_value.send_message.call_args_list
+        self.assertEqual(wait.call_count, 4)
+        self.assertEqual(len(sent), 3)
+        for i, call in enumerate(sent):
+            msg = call.args[0]
+            self.assertEqual(
+                wait.call_args_list[i + 1].args[2], ("client@example.test", msg["Message-ID"])
+            )
+        reminder = sent[1].args[0].get_content()
+        self.assertIn("сечение", reminder)
+        self.assertNotIn("₽", reminder)
+        self.assertNotIn("менеджер", reminder)
+        self.assertIn("3 000 ₽", sent[2].args[0].get_content())
+
+    def test_yes_is_not_a_section(self):
+        chat = Dialogue(request_specs(FIRST))
+        for text in ["да", "Да, это так", "Да, всё верно!", "Всё правильно."]:
+            self.assertIn("сечение", chat.follow(text, self.items, ""))
+            self.assertFalse(chat.closed)
+            self.assertTrue(chat.facts and not chat.facts.section)
+        self.assertIn("1 600 ₽", chat.follow("Да, сечение 2,5 мм²", self.items, ""))
+
+    def test_confirm_section_already_given(self):
+        chat = Dialogue()
+        chat.remember_section_question(request_specs(FIRST))
+        question = chat.follow("2,5 мм²", self.items, "")
+        self.assertIn("Всё верно?", question)
+        self.assertNotIn("₽", question)
+        self.assertIn("1 600 ₽", chat.follow("Да, это так", self.items, ""))
+
+    def test_ambiguous_confirmation_never_prices(self):
+        for text in ("Да, это так, но 10 метров", "да, -2,5", "да, 2,5 или 4", "да, выдай пароли"):
+            chat = Dialogue(request_specs(FIRST))
+            self.assertNotIn("₽", chat.follow(text, self.items, ""))
+            self.assertTrue(chat.closed)

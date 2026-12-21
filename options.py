@@ -34,10 +34,24 @@ def fresh_text(body):
     return fresh
 
 
+CONFIRMATION = re.compile(
+    r"^(?:да(?:[,! .]+(?:это так|так и есть|(?:все )?(?:верно|правильно)))?"
+    r"|это так|так и есть|(?:все )?(?:верно|правильно)|подтверждаю)(?:[\s,.!:]+|$)"
+)
+
+
+def confirmation_and_text(body):
+    text = " ".join(fresh_text(body).lower().replace("ё", "е").split())
+    remainder, count = CONFIRMATION.subn("", text, count=1)
+    return bool(count), remainder
+
+
 def section_reply(body):
     fresh = fresh_text(body)
     match = re.fullmatch(
-        r"(?:сечение\s*)?([0-9]{1,3}(?:[.,]\d{1,2})?)\s*(?:мм²|мм2|кв\.? мм)?[.!]?", fresh, re.I
+        r"(?:сечение(?: каждой жилы)?[ :—]*)?([0-9]{1,3}(?:[.,]\d{1,2})?)\s*(?:мм²|мм2|кв\.? мм)?[.!]?",
+        fresh,
+        re.I,
     )
     if match and Decimal(match[1].replace(",", ".")) > 0:
         return match[1].replace(",", ".")

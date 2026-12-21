@@ -123,7 +123,7 @@ def structured(tokens, key, schema, prompt):
         conn.close()
 
 
-def clarify(body, key, default):
+def clarify(body, key, default, *, on_section_question=None):
     data = product(body)
     if not data:
         print("Gemini пропущена. Использую локальные правила.")
@@ -162,5 +162,13 @@ def clarify(body, key, default):
         missing.append("длину в метрах")
     if not missing:
         return default
+    if (
+        on_section_question
+        and facts.cores
+        and facts.meters
+        and not facts.section
+        and "провод" not in tokens
+    ):
+        on_section_question(facts)
     question = ", ".join(missing[:-1]) + " и " + missing[-1] if len(missing) > 1 else missing[0]
     return f"Здравствуйте! Правильно понимаю, вам нужен {description}? Чтобы рассчитать стоимость, уточните, пожалуйста, {question}."
