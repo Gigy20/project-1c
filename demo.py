@@ -10,17 +10,18 @@ from email.message import EmailMessage
 from email.parser import BytesParser
 from email.utils import make_msgid
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import uvicorn
 from aiosmtpd.controller import Controller
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from quotes import quote
-from sources import ROOT, init, snapshot
+from catalog import Catalog, snapshot, watching
+from quotes import product_key, quote
+from sources import ROOT, init
 
 BUYER = "buyer@example.test"
 SALES = "sales@example.test"
@@ -38,7 +39,7 @@ def send(port, sender, to, body, key, source):
     if sender == SALES:
         msg["In-Reply-To"] = key
     msg.set_content(body)
-    with smtplib.SMTP(HOST, port, timeout=8) as smtp:
+    with smtplib.SMTP(HOST, port, timeout=135) as smtp:
         smtp.send_message(msg)
 
 
@@ -102,6 +103,25 @@ class Letter(BaseModel):
     body: str = Field(min_length=1, max_length=3000)
 
 
+def page_data(source, folder, offset, limit, name):
+    try:
+        stock = snapshot(source, folder)
+        if isinstance(stock, Catalog):
+            page = stock.page(offset, limit)
+            size = stock.size
+            requested = stock.select([product_key(n) for n in name])
+        else:
+            page = stock[offset : offset + limit]
+            size = len(stock)
+            requested = [row for row in stock if row.name in name]
+        file_time = None
+        if isinstance(stock, Catalog) and source in ("excel", "export"):
+            file_time = json.loads(stock.stamp)[3] // 1_000_000
+        return dict(size=size, items=page, requested=requested, file_time=file_time)
+    except Exception as exc:
+        raise HTTPException(422, "Проверьте данные и дату обновления склада") from exc
+
+
 def application(folder=ROOT, port=1025):
     mail = Mail(folder, port)
 
@@ -111,7 +131,8 @@ def application(folder=ROOT, port=1025):
         server = Controller(mail, hostname=HOST, port=port, data_size_limit=32768)
         server.start()
         try:
-            yield
+            with watching(folder, ["excel", "bitrix", "export"], optional_export=True):
+                yield
         finally:
             server.stop()
 
@@ -128,12 +149,22 @@ def application(folder=ROOT, port=1025):
     def download():
         return FileResponse(folder / "stock.xlsx", filename="stock.xlsx")
 
+    @app.get("/api/catalog/{source}")
+    def catalog_page(
+        source: Source,
+        offset: int = Query(0, ge=0, le=100000),
+        limit: int = Query(50, ge=1, le=100),
+        name: Annotated[list[str] | None, Query(max_length=30)] = None,
+    ):
+        return page_data(source, folder, offset, limit, name or [])
+
     @app.get("/api/stock/{source}")
-    def stock(source: Source):
-        try:
-            return snapshot(source, folder)
-        except Exception as exc:
-            raise HTTPException(422, "Проверьте данные и дату обновления склада") from exc
+    def stock(
+        source: Source,
+        offset: int = Query(0, ge=0, le=100000),
+        limit: int = Query(100, ge=1, le=100),
+    ):
+        return catalog_page(source, offset, limit, [])["items"]
 
     @app.get("/api/mail")
     def history():
@@ -141,7 +172,10 @@ def application(folder=ROOT, port=1025):
 
     @app.post("/api/preview")
     def preview(letter: Letter):
-        return quote(letter.body, lambda: stock(letter.source))
+        try:
+            return quote(letter.body, lambda: snapshot(letter.source, folder))
+        except Exception as exc:
+            raise HTTPException(422, "Проверьте данные и дату обновления склада") from exc
 
     @app.post("/api/mail")
     def post(letter: Letter):

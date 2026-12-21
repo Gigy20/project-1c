@@ -143,19 +143,22 @@ def order_lines(body):
 
 def parse(body):
     """Проверяем все строки до обращения к каталогу. Текст письма не задаёт операции."""
-    counts = {}
     try:
-        for line in order_lines(body):
-            parsed = parse_line(line)
-            if not parsed:
-                return None
-            code, qty, unit, single = parsed
-            old, previous_unit, previous_single = counts.get(code, (0, unit, False))
-            if previous_unit != unit or previous_single or (old and single):
-                return None
-            counts[code] = (add(old, qty, unit), unit, single)
+        return combine(parse_line(line) for line in order_lines(body))
     except ValueError:
         return None
+
+
+def combine(lines):
+    counts = {}
+    for parsed in lines:
+        if not parsed:
+            return None
+        code, qty, unit, single = parsed
+        old, previous_unit, previous_single = counts.get(code, (0, unit, False))
+        if previous_unit != unit or previous_single or (old and single):
+            return None
+        counts[code] = (add(old, qty, unit), unit, single)
     if not counts or len(counts) > 30:
         return None
     return [(code, *fields) for code, fields in counts.items()]
@@ -244,15 +247,60 @@ def no_quote(body):
     )
 
 
+def lookup_keys(item):
+    keys = {product_key(item.name)}
+    if item.sku:
+        keys.add(product_key(item.sku))
+    if item.aliases:
+        keys.update(product_key(x) for x in item.aliases.split("|"))
+    if "" in keys or len(keys) > 7:
+        raise ValueError
+    return keys
+
+
+def index_items(items):
+    catalog = {}
+    aliases = {}
+    for item in items:
+        key = product_key(item.name)
+        for alias in lookup_keys(item):
+            if alias in aliases:
+                raise ValueError
+            aliases[alias] = key
+        catalog[key] = item
+    return catalog, aliases
+
+
+def typo_question(item):
+    return dict(
+        lines=[],
+        total=0,
+        status="Нужно уточнение",
+        product_question=True,
+        answer=f"Возможно, вы имели в виду «{item.name}»? Для расчёта пришлите точное название, количество и единицу измерения.",
+    )
+
+
 def quote(body, items):
     order = parse(body)
     category = None if order else inquiry(body)
     if not order and not category:
         return no_quote(body)
     catalog_items = items() if callable(items) else items
-    catalog = {product_key(item.name): item for item in catalog_items}
-    if len(catalog) != len(catalog_items):
-        raise ValueError
+    if hasattr(catalog_items, "for_order"):
+        view = catalog_items
+        catalog_items = view.for_order(order, category)
+        if not catalog_items and order and len(order) == 1:
+            suggestion = view.suggest(order[0][0], order[0][2])
+            if suggestion:
+                return typo_question(suggestion)
+    catalog, aliases = index_items(catalog_items)
+    if order:
+        order = combine(
+            (aliases.get(code, code), qty, unit, single) for code, qty, unit, single in order
+        )
+        if not order:
+            return no_quote(body)
     if category:
         return clarify_product(category, None, catalog, body)
     for code, _, unit, _ in order:
@@ -281,6 +329,7 @@ def calculate(order, catalog):
         lines.append(
             dict(
                 name=item.name,
+                sku=item.sku,
                 want=want,
                 qty=qty,
                 price=item.price,

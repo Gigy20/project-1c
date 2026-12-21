@@ -20,6 +20,7 @@ from urllib.parse import quote as urlquote
 
 from pydantic import TypeAdapter
 
+from catalog import INTERVAL, snapshot, watching
 from dialogue import Dialogue
 from gemini import active_queue, clarify
 from mail_queue import Duplicate, Journal, Retry, Throttled, backoff
@@ -27,7 +28,7 @@ from options import fresh_text, request_specs
 from quotes import MANAGER, quote
 from reservations import Book, Line, StockConflict, manage, staff_approval
 from services import setup
-from sources import ROOT, SnapshotAgeError, init, snapshot
+from sources import ROOT, SnapshotAgeError, init
 from spam_review import SpamReview, candidate
 from vps_credentials import CONFIG_ERROR, ServiceKey, credential
 
@@ -372,7 +373,7 @@ def initial_quote(body, load, state, router_key, book):
     if book and result["total"] and not state.partial_offer:
         state.cart.choices = (
             tuple(
-                Line(row["name"], row["want"], row["price"], row["single"], row["unit"])
+                Line(row["name"], row["want"], row["price"], row["single"], row["unit"], row["sku"])
                 for row in lines
             ),
         )
@@ -439,6 +440,10 @@ def check_config(gemini):
     print("Настройки проверены. Вход в Gmail и отправка не выполнялись.")
 
 
+def warehouse_watch(source):
+    return watching(ROOT, [source]) if source in INTERVAL else nullcontext()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", choices=["onec", "excel", "bitrix", "export"], default="onec")
@@ -475,8 +480,9 @@ def main():
         if args.telegram or args.telegram_only or args.check_services:
             parser.error("Служба работает без интерактивной настройки.")
         account, password, key = service_credentials(args.gemini)
-        init()
-        run_mail(args, account, password, key, None)
+        init(seed_excel=False)
+        with warehouse_watch(args.source):
+            run_mail(args, account, password, key, None)
         return
     if args.continuous and not args.dialog:
         parser.error("--continuous требует --dialog")
@@ -507,7 +513,8 @@ def main():
     password = app_password()
     router_key, notify = setup(args.telegram, args.gemini)
     try:
-        run_mail(args, account, password, router_key, notify)
+        with warehouse_watch(args.source):
+            run_mail(args, account, password, router_key, notify)
     except Exception:
         if notify:
             notify(
@@ -642,7 +649,9 @@ def attempt(result, mailbox, ledger, args, router_key, notify, current, ctx, pas
     except SnapshotAgeError:
         if not current:
             raise
-        print("[Склад] Устарела выгрузка. Обновите файл. Заявка остаётся в очереди.")
+        print(
+            "[Склад] Данные изменились или недоступны. Заявка остаётся в очереди для повторного расчёта."
+        )
         current.delay(Throttled(time.time() + 300))
         return None
     except (ValueError, LookupError, RecursionError):
@@ -717,7 +726,8 @@ def process(result, mailbox, ledger, args, router_key, notify, journal, ctx, pas
             return decision
     if journal:
         journal.rate("smtp", 20)
-    if not deliver(ctx, account, password, buyer, msg, thread, journal):
+    ledger.verify_quote()
+    if not deliver(ctx, account, password, buyer, msg, thread, journal, ledger):
         return
     print("Gmail принял тестовый ответ.")
     if notify:
@@ -726,12 +736,13 @@ def process(result, mailbox, ledger, args, router_key, notify, journal, ctx, pas
         mailbox.sent(thread, msg)
 
 
-def deliver(ctx, account, password, buyer, msg, thread, journal):
+def deliver(ctx, account, password, buyer, msg, thread, journal, ledger):
     started = False
     accepted = False
     try:
         with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ctx, timeout=20) as smtp:
             smtp.login(account, password)
+            ledger.verify_quote()
             if journal and not journal.sending(str(msg["Message-ID"]), save_context(thread, msg)):
                 print("Отправка уже зарегистрирована. Повтор пропущен.")
                 return False

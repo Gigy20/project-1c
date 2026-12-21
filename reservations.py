@@ -7,12 +7,14 @@ import secrets
 import sqlite3
 import time
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
+from catalog import Catalog
 from quantities import Unit, add, amount_text, cost, quantity
-from quotes import manager_contact, money, normal
+from quotes import manager_contact, money, normal, product_key
+from sources import SnapshotAgeError
 
 
 @dataclass(frozen=True)
@@ -22,6 +24,7 @@ class Line:
     price: int
     single: bool = True
     unit: Unit = "м"
+    sku: str | None = None
 
 
 def digest(*parts):
@@ -109,6 +112,7 @@ class Book:
         self.load = load
         self.approve = approve
         self.clock = clock
+        self.observed = None
 
     def _open(self):
         db = sqlite3.connect(self.path, timeout=10)
@@ -120,7 +124,7 @@ class Book:
             created TEXT DEFAULT CURRENT_TIMESTAMP)""")
         return db
 
-    def _available(self, db):
+    def _held(self, db):
         held = {}
         for (data,) in db.execute(
             """SELECT lines FROM orders WHERE scope=? AND
@@ -130,14 +134,36 @@ class Book:
             for sku, qty, unit in stored_lines(data):
                 key = (normal(sku), unit)
                 held[key] = add(held.get(key, 0), qty, unit)
+        return held
+
+    def _available(self, db):
+        held = self._held(db)
+        stock = self.load()
+        if isinstance(stock, Catalog):
+            self.observed = (stock, held)
+            return replace(stock, adjust=lambda rows: self._subtract(rows, held, True))
+        return self._subtract(stock, held, False)
+
+    def verify_quote(self):
+        if self.observed:
+            stock, held = self.observed
+            stock.check()
+            with closing(self._open()) as db:
+                if held != self._held(db):
+                    raise SnapshotAgeError("Резервы изменились. Повторите расчёт.")
+
+    @staticmethod
+    def _subtract(stock, held, subset):
         items = []
         seen = set()
-        for item in self.load():
+        for item in stock:
             sku = normal(item.name)
             if sku in seen:
                 raise StockConflict
             seen.add(sku)
-            qty = held.pop((sku, item.unit), 0)
+            qty = held.get((sku, item.unit), 0)
+            if not qty and any(k == sku for k, _ in held):
+                raise StockConflict
             if qty > item.free:
                 raise StockConflict
             if qty:
@@ -151,7 +177,7 @@ class Book:
                     update={"reserved": add(item.reserved, qty, item.unit), "longest": length}
                 )
             items.append(item)
-        if held:
+        if not subset and len(seen & {k for k, _ in held}) != len(held):
             raise StockConflict
         return items
 
@@ -181,7 +207,12 @@ class Book:
             ).fetchone()
             if previous:
                 return status(previous, self.clock())
-            items = {normal(item.name): item for item in self._available(db)}
+            stock = self._available(db)
+            self.observed = None
+            view = stock if isinstance(stock, Catalog) else None
+            if view:
+                stock = view.select([product_key(line.name) for line in lines])
+            items = {normal(item.name): item for item in stock}
             error = check(lines, items)
             if error:
                 return None, error + " Резерв не оформлен.\n" + manager_contact()
@@ -194,6 +225,8 @@ class Book:
                    VALUES(?,?,?,?,?,'held',?)""",
                 (self.scope, owner, request, code, data, deadline),
             )
+            if view:
+                view.check()
             return code, (
                 f"Тестовый резерв {code} оформлен до {local_time(deadline)}. Затем он снимется автоматически.\n"
                 f"{describe(lines)} Перед поездкой подтвердите выдачу у менеджера.\n{manager_contact()}\n"
@@ -267,7 +300,13 @@ def check(lines, items):
         if not quantity(line.metres, line.unit):
             raise StockConflict
         item = items.get(normal(line.name))
-        if not item or item.name != line.name or item.price != line.price or item.unit != line.unit:
+        if (
+            not item
+            or item.name != line.name
+            or item.price != line.price
+            or item.unit != line.unit
+            or item.sku != line.sku
+        ):
             return "Товар или цена изменились. Нужно обновить расчёт."
         if item.free < line.metres:
             return f"{line.name} — сейчас свободно {amount_text(item.free, item.unit)} из запрошенных {amount_text(line.metres, line.unit)}."

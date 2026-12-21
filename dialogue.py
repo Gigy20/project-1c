@@ -105,7 +105,9 @@ class Dialogue:
         self.offered = tuple(item.name for item in rows)
         metres = self.facts.meters
         self.cart.choices = tuple(
-            (Line(row.name, metres, row.price),) if row.longest and row.longest >= metres else ()
+            (Line(row.name, metres, row.price, sku=row.sku),)
+            if row.longest and row.longest >= metres
+            else ()
             for row in rows
         )
         self.closed = not self.offered

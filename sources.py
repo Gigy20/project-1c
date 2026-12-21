@@ -2,7 +2,7 @@
 
 import json
 import sqlite3
-from datetime import UTC, datetime
+import time
 from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
@@ -15,6 +15,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from demo_goods import GOODS
 from quantities import Unit, add, quantity
 
+MAX_ROWS = 100_000
+MAX_BYTES = 48 * 1024 * 1024
+MAX_EXPANDED = 128 * 1024 * 1024
 ROOT = Path(__file__).parent / "data"
 HEAD = ["Кабель", "Цена, ₽/м", "Остаток, м", "Резерв, м", "Макс. свободный отрезок, м"]
 PRODUCT_HEAD = ["Товар", "Цена, ₽/ед.", "Остаток", "Резерв", "Макс. свободный отрезок, м"]
@@ -49,6 +52,10 @@ SEED.extend((n, p, a, r, None) for n, p, a, r, _ in GOODS)
 class Item(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     name: str = Field(pattern=r"^[А-Яа-яЁёA-Za-z0-9×.,() -]{2,64}$")
+    sku: str | None = Field(
+        default=None, pattern=r"^[A-Za-zА-Яа-яЁё0-9][A-Za-zА-Яа-яЁё0-9.-]{0,39}$"
+    )
+    aliases: str | None = Field(default=None, pattern=r"^[А-Яа-яЁёA-Za-z0-9×.,() |_-]{2,320}$")
     price: int = Field(gt=0, le=10**9)
     unit: Unit = "м"
     amount: int | float
@@ -86,7 +93,7 @@ def kopecks(price):
     return int(value)
 
 
-def init(folder=ROOT):
+def init(folder=ROOT, *, seed_excel=True):
     folder.mkdir(exist_ok=True, parents=True)
     with sqlite3.connect(folder / "demo.db") as db:
         db.execute(
@@ -101,7 +108,11 @@ def init(folder=ROOT):
         db.execute(
             "CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, source TEXT, body TEXT, result TEXT, state TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP)"
         )
-    if not (folder / "stock.xlsx").exists():
+    if (
+        seed_excel
+        and not (folder / "stock.xlsx").exists()
+        and not (folder / "catalog-excel.db").exists()
+    ):
         book = Workbook()
         sheet = book.worksheets[0]
         sheet.append(PRODUCT_HEAD + TECH + [UNIT_HEAD])
@@ -117,26 +128,33 @@ def init(folder=ROOT):
         book.save(folder / "stock.xlsx")
 
 
-def excel(content):
-    if len(content) > 512000:
+def excel_rows(content):
+    if len(content) > MAX_BYTES:
         raise ValueError
     with ZipFile(BytesIO(content)) as archive:
         files = archive.infolist()
         if (
             len(files) > 80
-            or sum(f.file_size for f in files) > 2000000
+            or sum(f.file_size for f in files) > MAX_EXPANDED
             or any(f.filename.lower().endswith(".bin") for f in files)
         ):
             raise ValueError
+    deadline = time.perf_counter() + 120
     book = load_workbook(BytesIO(content), read_only=True, keep_links=False)
     try:
         if len(book.worksheets) != 1:
             raise ValueError
         sheet = book.worksheets[0]
-        if sheet.max_column not in (5, 6, 8, 9) or not 2 <= sheet.max_row <= 101:
-            raise ValueError
-        rows = sheet.iter_rows(max_row=sheet.max_row, max_col=sheet.max_column, values_only=True)
-        header = list(next(rows))
+        # Не доверяем объявленным размерам листа. Читаем все фактические строки.
+        sheet.reset_dimensions()
+        rows = sheet.iter_rows(values_only=True)
+        header = list(next(rows, ()))
+        width = len(header)
+        extra = {}
+        for title, field in (("Синонимы", "aliases"), ("Артикул", "sku")):
+            if header[-1:] == [title]:
+                header.pop()
+                extra[field] = len(header)
         if header not in (
             HEAD,
             HEAD + TECH,
@@ -144,16 +162,26 @@ def excel(content):
             PRODUCT_HEAD + TECH + [UNIT_HEAD],
         ):
             raise ValueError
-        return [excel_item(row) for row in rows]
+        for index, row in enumerate(rows, 1):
+            if index > MAX_ROWS or len(row) > width or time.perf_counter() > deadline:
+                raise ValueError
+            row = tuple(row) + (None,) * (width - len(row))
+            yield excel_item(row[: len(header)], **{key: row[idx] for key, idx in extra.items()})
     finally:
         book.close()
 
 
-def excel_item(row):
+def excel(content):
+    return list(excel_rows(content))
+
+
+def excel_item(row, sku=None, aliases=None):
     name, price, amount, reserved, longest, *other = row
     unit = other.pop() if len(other) in (1, 4) else "м"
     insulation, smoke, flexibility = other or (None, None, None)
     return Item(
+        sku=sku,
+        aliases=aliases,
         name=name,
         price=kopecks(price),
         amount=amount,
@@ -232,13 +260,17 @@ def fixture(method, params):
     }
 
 
-def from_json(content):
-    if len(content) > 512000:
+def json_rows(content):
+    if len(content) > MAX_BYTES:
         raise ValueError
     rows = json.loads(content.decode("utf-8-sig"))
-    if not isinstance(rows, list) or not 1 <= len(rows) <= 100:
+    if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_ROWS:
         raise ValueError
-    return [Item.model_validate(row) for row in rows]
+    return (Item.model_validate(row) for row in rows)
+
+
+def from_json(content):
+    return list(json_rows(content))
 
 
 class SnapshotAgeError(ValueError):
@@ -247,14 +279,10 @@ class SnapshotAgeError(ValueError):
 
 def snapshot(source, folder=ROOT):
     if source in ("excel", "export"):
-        path = folder / ("stock.xlsx" if source == "excel" else "onec.json")
-        age = datetime.now(UTC).timestamp() - path.stat().st_mtime
-        if age < 0:
-            raise SnapshotAgeError(f"Дата data/{path.name} в будущем. Проверьте часы компьютера.")
-        if age > 86400:
-            raise SnapshotAgeError(f"Файл data/{path.name} старше 24 часов. Обновите выгрузку.")
-        with path.open("rb") as stream:
-            return (excel if source == "excel" else from_json)(stream.read(512001))
+        # Совместимость с проверками, которым нужен полный редактируемый список.
+        from catalog import snapshot as indexed
+
+        return indexed(source, folder).all()
     if source == "bitrix":
         products = {i: r[0] for i, r in enumerate(SEED, 1)}
         return bitrix(

@@ -1,21 +1,29 @@
 """Импорт демонстрационного снимка учебной 1С в отдельный источник."""
 
 import argparse
-import json
+import os
+import tempfile
 from pathlib import Path
 
-from sources import ROOT, from_json, init
+from sources import MAX_BYTES, ROOT, json_rows
 
 
 def install(path, folder=ROOT):
-    init(folder)
+    folder.mkdir(exist_ok=True, parents=True)
     with path.open("rb") as f:
-        items = from_json(f.read(512001))
+        content = f.read(MAX_BYTES + 1)
+        stamp = os.fstat(f.fileno()).st_mtime_ns
+    count = sum(1 for _ in json_rows(content))
     target = folder / "onec.json"
-    temp = target.with_suffix(".tmp")
-    temp.write_text(json.dumps([item.model_dump() for item in items]), encoding="utf-8")
-    temp.replace(target)
-    return len(items)
+    with tempfile.NamedTemporaryFile(dir=folder, delete=False) as f:
+        temp = Path(f.name)
+        f.write(content)
+    try:
+        os.utime(temp, ns=(stamp, stamp))
+        temp.replace(target)
+    finally:
+        temp.unlink(missing_ok=True)
+    return count
 
 
 if __name__ == "__main__":

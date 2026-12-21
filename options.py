@@ -58,16 +58,23 @@ def section_reply(body):
     return None
 
 
+def cable_fields(name):
+    match = re.fullmatch(r"(Медь|Алюминий) (\d+)×(\d+(?:[.,]\d+)?) \(([^()]+)\)", name)
+    if match:
+        return match[1].lower(), int(match[2]), Decimal(match[3].replace(",", "."))
+    return None
+
+
 def matching(facts, items):
     options = []
     seen = set()
+    if hasattr(items, "for_specs"):
+        items = items.for_specs(facts)
     for item in items:
-        match = re.fullmatch(r"(Медь|Алюминий) (\d+)×(\d+(?:[.,]\d+)?) \(([^()]+)\)", item.name)
-        if not match or (facts.material and match[1].lower() != facts.material):
+        fields = cable_fields(item.name)
+        if not fields or (facts.material and fields[0] != facts.material):
             continue
-        if int(match[2]) != facts.cores or Decimal(match[3].replace(",", ".")) != Decimal(
-            facts.section
-        ):
+        if fields[1] != facts.cores or fields[2] != Decimal(facts.section):
             continue
         if normal(item.name) in seen:
             raise ValueError
