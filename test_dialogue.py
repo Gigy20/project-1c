@@ -7,7 +7,7 @@ from openpyxl import load_workbook
 
 from dialogue import Dialogue, topic
 from gemini import Topic
-from gmail_test import main
+from gmail_test import Conversation, main
 from options import request_specs
 from sources import init, snapshot
 
@@ -94,8 +94,9 @@ class ConversationTest(unittest.TestCase):
 
     def test_gmail_flow(self):
         texts = [FIRST, "2,5", "Чем они отличаются?", "Какой дешевле?", "Какой лучше выбрать?"]
+        thread = Conversation(1, "test@gmail.com", "client@example.test")
         mail = [
-            ("client@example.test", "Запрос", f"<{i}@example.test>", body)
+            (("client@example.test", "Запрос", f"<{i}@example.test>", body), thread)
             for i, body in enumerate(texts)
         ]
         with (
@@ -107,7 +108,7 @@ class ConversationTest(unittest.TestCase):
             patch("gmail_test.wait_for_mail", side_effect=mail) as wait,
             patch("imaplib.IMAP4_SSL"),
             patch("smtplib.SMTP_SSL") as smtp,
-            patch("builtins.input", side_effect=["да", " Да ", "ДА", "дА", "нет"]),
+            patch("builtins.input", side_effect=["да", " Да ", "ДА", "дА", "стоп"]),
             patch("builtins.print"),
         ):
             main()
@@ -115,9 +116,9 @@ class ConversationTest(unittest.TestCase):
         self.assertEqual(len(sent), 4)
         for i, call in enumerate(sent):
             msg = call.args[0]
-            self.assertEqual(
-                wait.call_args_list[i + 1].args[2], ("client@example.test", msg["Message-ID"])
-            )
+            self.assertIn(msg["Message-ID"], wait.call_args_list[i + 1].args[2].waiting)
+            self.assertEqual(msg["To"], thread.buyer)
+            self.assertEqual(msg["In-Reply-To"], f"<{i}@example.test>")
         self.assertIn("ПВХ", sent[2].args[0].get_content())
         self.assertIn("1 600 ₽", sent[3].args[0].get_content())
 
@@ -127,8 +128,9 @@ class ConversationTest(unittest.TestCase):
         first = "Здравствуйте! Хотел узнать цену на медный шестижильный кабель 20 метров."
         facts = product(first)[1]
         texts = [first, "Да, это так.\n\n> цена 2,5 мм²", "2,5 мм²", "А чем отличаются?"]
+        thread = Conversation(1, "test@gmail.com", "client@example.test")
         mail = [
-            ("client@example.test", "Запрос", f"<{i}@example.test>", body)
+            (("client@example.test", "Запрос", f"<{i}@example.test>", body), thread)
             for i, body in enumerate(texts)
         ]
         with (
@@ -142,7 +144,7 @@ class ConversationTest(unittest.TestCase):
             patch("gmail_test.wait_for_mail", side_effect=mail) as wait,
             patch("imaplib.IMAP4_SSL"),
             patch("smtplib.SMTP_SSL") as smtp,
-            patch("builtins.input", side_effect=["да", "да", "да", "нет"]),
+            patch("builtins.input", side_effect=["да", "да", "да", "стоп"]),
             patch("builtins.print"),
         ):
             main()
@@ -151,9 +153,9 @@ class ConversationTest(unittest.TestCase):
         self.assertEqual(len(sent), 3)
         for i, call in enumerate(sent):
             msg = call.args[0]
-            self.assertEqual(
-                wait.call_args_list[i + 1].args[2], ("client@example.test", msg["Message-ID"])
-            )
+            self.assertIn(msg["Message-ID"], wait.call_args_list[i + 1].args[2].waiting)
+            self.assertEqual(msg["To"], thread.buyer)
+            self.assertEqual(msg["In-Reply-To"], f"<{i}@example.test>")
         reminder = sent[1].args[0].get_content()
         self.assertIn("сечение", reminder)
         self.assertNotIn("₽", reminder)

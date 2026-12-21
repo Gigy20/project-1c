@@ -94,7 +94,7 @@ class ServiceTests(unittest.TestCase):
             self.assertNotIn(secret, str(out.call_args_list) + str(tg.call_args_list))
 
     def test_gmail_private_status(self):
-        from gmail_test import main
+        from gmail_test import Conversation, main
 
         notify = Mock()
         result = (
@@ -111,11 +111,14 @@ class ServiceTests(unittest.TestCase):
             patch("gmail_test.check_stock"),
             patch("gmail_test.snapshot", return_value=[]),
             patch("gmail_test.clarify", return_value="Уточните сечение") as clarify,
-            patch("gmail_test.wait_for_mail", return_value=result),
+            patch(
+                "gmail_test.wait_for_mail",
+                return_value=(result, Conversation(1, "sales@example.test", result[0])),
+            ),
             patch("imaplib.IMAP4_SSL"),
             patch("smtplib.SMTP_SSL") as smtp,
             patch("builtins.print"),
-            patch("builtins.input", return_value="нет"),
+            patch("builtins.input", return_value="стоп"),
         ):
             main()
         setup.assert_called_once_with(True, True)

@@ -13,7 +13,7 @@ from openpyxl import load_workbook
 
 from check_model import check
 from demo import BUYER, SALES, application, send
-from gmail_test import extract, main, response
+from gmail_test import Conversation, extract, main, response
 from import_1c import install
 from quotes import MANAGER, manager_contact, quote
 from sources import bitrix, fixture, init, snapshot
@@ -293,7 +293,10 @@ class Gmail(unittest.TestCase):
             patch("imaplib.IMAP4_SSL"),
             patch(
                 "gmail_test.wait_for_mail",
-                return_value=(self.buyer, "Запрос", "<1@example.test>", ORDER),
+                return_value=(
+                    (self.buyer, "Запрос", "<1@example.test>", ORDER),
+                    Conversation(1, self.account, self.buyer),
+                ),
             ),
             patch("gmail_test.init"),
             patch("gmail_test.snapshot", return_value=[]),

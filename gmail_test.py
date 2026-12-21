@@ -1,4 +1,4 @@
-"""Одноразовый тест ответа с Gmail на письмо с любого домена. Включается только вручную."""
+"""Тест Gmail с раздельными диалогами и ручным подтверждением отправки."""
 
 import argparse
 import getpass
@@ -7,6 +7,7 @@ import re
 import smtplib
 import ssl
 import time
+from dataclasses import dataclass, field
 from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
@@ -56,7 +57,10 @@ def sender(msg, account):
 
 
 def extract(raw, account, pending=None):
-    msg = BytesParser(policy=policy.default).parsebytes(raw)
+    return extract_message(BytesParser(policy=policy.default).parsebytes(raw), account, pending)
+
+
+def extract_message(msg, account, pending):
     if msg.defects or any(
         k in msg
         for k in (
@@ -103,16 +107,84 @@ def inbox(box):
     return int(box.response("UIDVALIDITY")[1][0])
 
 
-def wait_for_mail(box, account, pending=None, notify=None):
+@dataclass
+class Conversation:
+    number: int
+    account: str
+    buyer: str
+    dialog: Dialogue = field(default_factory=Dialogue)
+    references: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Mailbox:
+    """One instance per logged-in supplier. Only replies to our latest sent ID resume a case."""
+
+    account: str
+    validity: int | None = None
+    cursor: int = 0
+    count: int = 0
+    waiting: dict[str, Conversation] = field(default_factory=dict)
+    seen: set[tuple[str, str]] = field(default_factory=set)
+    review: SpamReview | None = None
+
+    def receive(self, raw):
+        msg = BytesParser(policy=policy.default).parsebytes(raw)
+        parent = str(msg.get("In-Reply-To", ""))
+        thread = self.waiting.get(parent)
+        pending = (thread.buyer, parent) if thread else None
+        mail = extract_message(msg, self.account, pending)
+        if not mail:
+            if thread:
+                print("[Менеджеру] Ответ не прошёл проверки. Проверьте цепочку в Gmail.")
+            return None
+        buyer, _, key, _ = mail
+        if (buyer, key) in self.seen or key in self.waiting:
+            print("Повторный идентификатор письма. Пропускаю.")
+            return None
+        self.seen.add((buyer, key))
+        if thread:
+            del self.waiting[parent]
+        else:
+            self.count += 1
+            thread = Conversation(self.count, self.account, buyer)
+        return mail, thread
+
+    def sent(self, thread, msg):
+        if (
+            thread.account != self.account
+            or msg["From"] != self.account
+            or msg["To"] != thread.buyer
+        ):
+            raise ValueError
+        if thread.dialog.facts and not thread.dialog.closed:
+            key = str(msg["Message-ID"])
+            if key in self.waiting:
+                raise ValueError
+            thread.references.append(key)
+            self.waiting[key] = thread
+
+
+def wait_for_mail(box, account, mailbox=None, notify=None):
+    mailbox = mailbox or Mailbox(account)
+    if mailbox.account != account:
+        raise ValueError
     validity = inbox(box)
-    review = SpamReview(account, sender, alert=notify)
-    start = int(box.response("UIDNEXT")[1][0])
-    if pending:
-        start = 1
-        print("Жду ответ покупателя в той же цепочке 10 минут.")
-    else:
+    if mailbox.review is None:
+        mailbox.review = SpamReview(account, sender, alert=notify)
+    review = mailbox.review
+    if mailbox.validity is None:
+        mailbox.validity = validity
+        mailbox.cursor = int(box.response("UIDNEXT")[1][0])
         print(
             f"Отправьте новое письмо с другого адреса на {account}. Тема любая, можно оставить пустой. Проверяю также «Спам» за сутки.",
+            flush=True,
+        )
+    elif validity != mailbox.validity:
+        raise RuntimeError("UIDVALIDITY")
+    else:
+        print(
+            f"Жду новые заявки и ответы 10 минут. Открытых диалогов — {len(mailbox.waiting)}.",
             flush=True,
         )
     until = time.monotonic() + 600
@@ -121,24 +193,21 @@ def wait_for_mail(box, account, pending=None, notify=None):
         # Даже после сбоя проверки спама читаем заявки только из заново открытых входящих.
         if inbox(box) != validity:
             raise RuntimeError
-        query = f"UID {start}:* SMALLER 65536"
-        if pending:
-            query += f' HEADER In-Reply-To "{pending[1]}"'
+        query = f"UID {mailbox.cursor}:* SMALLER 65536"
         code, ids = box.uid("search", None, query)
         if code != "OK":
             raise RuntimeError
         for uid in sorted(map(int, ids[0].split())):
-            if uid < start:
+            if uid < mailbox.cursor:
                 continue
             code, data = box.uid("fetch", str(uid), "(X-GM-THRID X-GM-MSGID BODY.PEEK[])")
             if code != "OK" or not data or not isinstance(data[0], tuple):
                 raise RuntimeError
-            result = extract(data[0][1], account, pending)
+            mailbox.cursor = uid + 1
+            result = mailbox.receive(data[0][1])
             if result:
                 return result
-            if not pending:
-                review.review(data[0][1], data[0][0], "inbox")
-            start = uid + 1
+            review.review(data[0][1], data[0][0], "inbox")
         time.sleep(10)
     return None
 
@@ -277,23 +346,26 @@ def preview_notice(notify, args, msg, dialog, account, key):
 def run_mail(args, account, password, router_key, notify):
     print("Подключаюсь к Gmail…")
     ctx = ssl.create_default_context()
-    pending = None
-    dialog = Dialogue()
-    references = []
+    with imaplib.IMAP4_SSL("imap.gmail.com", 993, ssl_context=ctx, timeout=20) as box:
+        box.login(account, password)
+        handle_inbox(box, ctx, args, account, password, router_key, notify)
+
+
+def handle_inbox(box, ctx, args, account, password, router_key, notify):
+    mailbox = Mailbox(account)
     while True:
-        with imaplib.IMAP4_SSL("imap.gmail.com", 993, ssl_context=ctx, timeout=20) as box:
-            box.login(account, password)
-            result = wait_for_mail(box, account, pending, notify=notify)
+        result = wait_for_mail(box, account, mailbox, notify=notify)
         if result is None:
             print("За 10 минут подходящих писем не найдено.")
             if notify:
                 notify("Ожидание писем завершено. Для новой проверки запустите Start-Gmail.cmd.")
             return
-        buyer, subject, key, body = result
-        if key in references:
-            print("Повторный идентификатор письма. Проверьте цепочку вручную.")
-            return
-        print("Письмо получено. Проверяю заявку.")
+        (buyer, subject, key, body), thread = result
+        if thread.account != account or thread.buyer != buyer:
+            raise ValueError
+        dialog = thread.dialog
+        references = thread.references
+        print(f"Заявка №{thread.number}. Проверяю письмо.")
         msg = response(account, buyer, subject, key, body, args.source, router_key, dialog=dialog)
         preview_notice(notify, args, msg, dialog, account, key)
         references.append(key)
@@ -301,14 +373,18 @@ def run_mail(args, account, password, router_key, notify):
         if not (args.send_once or args.dialog):
             print("Только просмотр. Отправки нет.\n", msg.get_content())
             return
-        print(f"Получатель — {buyer}\n{msg.get_content()}")
+        print(
+            f"Заявка №{thread.number}. Отправитель — {account}. Получатель — {buyer}\n{msg.get_content()}"
+        )
         confirmation = input(
-            "Если это ваш адрес, введите «да», чтобы отправить один ответ. Enter — отмена. "
+            "Проверьте тестовые адреса. «да» — отправить, Enter — пропустить, «стоп» — выйти. "
         )
         if confirmation.strip().lower() != "да":
             print("Отправка отменена.")
             if notify:
                 notify("Отправка отменена на компьютере.")
+            if args.dialog and confirmation.strip().lower() != "стоп":
+                continue
             return
         with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ctx, timeout=20) as smtp:
             smtp.login(account, password)
@@ -318,11 +394,7 @@ def run_mail(args, account, password, router_key, notify):
             notify("Gmail принял тестовый ответ.")
         if not args.dialog:
             return
-        if not dialog.facts or dialog.closed:
-            print("Диалог завершён. Для новой заявки запустите Start-Gmail.cmd заново.")
-            return
-        references.append(str(msg["Message-ID"]))
-        pending = buyer, str(msg["Message-ID"])
+        mailbox.sent(thread, msg)
 
 
 if __name__ == "__main__":
