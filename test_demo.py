@@ -289,7 +289,6 @@ class Gmail(unittest.TestCase):
         with (
             patch("sys.argv", ["gmail_test.py", "--source", "excel", "--send-once"]),
             patch("gmail_test.supplier", return_value=self.account),
-            patch("builtins.input", return_value=""),
             patch("getpass.getpass", return_value="abcd efgh ijkl mnop"),
             patch("imaplib.IMAP4_SSL"),
             patch(
@@ -301,7 +300,9 @@ class Gmail(unittest.TestCase):
             patch("smtplib.SMTP_SSL") as smtp,
             patch("builtins.print"),
         ):
-            main()
+            for value in ("", " ", "нет", "да нет", "да!", "da", "случайный текст"):
+                with self.subTest(value=value), patch("builtins.input", return_value=value):
+                    main()
             smtp.assert_not_called()
 
     def test_gmail_offline(self):

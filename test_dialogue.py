@@ -107,7 +107,7 @@ class ConversationTest(unittest.TestCase):
             patch("gmail_test.wait_for_mail", side_effect=mail) as wait,
             patch("imaplib.IMAP4_SSL"),
             patch("smtplib.SMTP_SSL") as smtp,
-            patch("builtins.input", side_effect=["ДА"] * 4 + ["нет"]),
+            patch("builtins.input", side_effect=["да", " Да ", "ДА", "дА", "нет"]),
             patch("builtins.print"),
         ):
             main()

@@ -300,7 +300,10 @@ def run_mail(args, account, password, router_key, notify):
             print("Только просмотр. Отправки нет.\n", msg.get_content())
             return
         print(f"Получатель — {buyer}\n{msg.get_content()}")
-        if input("Если это ваш адрес, введите ДА для отправки одного ответа: ").strip() != "ДА":
+        confirmation = input(
+            "Если это ваш адрес, введите «да», чтобы отправить один ответ. Enter — отмена. "
+        )
+        if confirmation.strip().lower() != "да":
             print("Отправка отменена.")
             if notify:
                 notify("Отправка отменена на компьютере.")
