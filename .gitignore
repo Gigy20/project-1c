@@ -22,3 +22,10 @@ credstore.encrypted/
 metrazh-openrouter
 metrazh-gmail-password
 metrazh-supplier
+# Per-customer bundles and runtime credentials
+metrazh-*.zip
+company.json
+metrazh-agent
+metrazh-catalog-url
+metrazh-catalog-token
+metrazh-hub.env

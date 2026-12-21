@@ -2,13 +2,16 @@
 
 import http.client
 import json
+import os
 import re
+import sqlite3
 from contextvars import ContextVar
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
 from mail_queue import Journal, Retry
+from n9n.metrics import usage
 from vps_credentials import ServiceKey
 
 active_queue: ContextVar[Journal | None] = ContextVar("active_queue", default=None)
@@ -130,7 +133,13 @@ def structured(tokens, key, schema, prompt):
         if res.status != 200:
             print(f"OpenRouter HTTP {res.status}. Проверьте ключ, баланс и доступ к модели.")
             return None
-        choice = json.loads(res.read(65536))["choices"][0]
+        payload_out = json.loads(res.read(65536))
+        if os.getenv("METRAZH_NODE"):
+            try:
+                usage(payload_out.get("usage", {}))
+            except (OSError, sqlite3.Error):
+                print("Не удалось записать стоимость обращения к ИИ.")
+        choice = payload_out["choices"][0]
         if choice["finish_reason"] == "stop":
             return schema.model_validate_json(choice["message"]["content"])
     except (OSError, http.client.HTTPException) as exc:

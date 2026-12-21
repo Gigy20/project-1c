@@ -1,0 +1,159 @@
+{
+  "name": "Метраж · События для CRM",
+  "active": false,
+  "nodes": [
+    {
+      "id": "48dff13d-0017-4a68-830d-a5c104c2a1a9",
+      "name": "Каждые 2 минуты",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        240
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "4b667310-fcdf-40c3-9920-408bac29c4f1",
+      "name": "Events",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8787/integrations/crm/claim",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Metrazh Events"
+        }
+      }
+    },
+    {
+      "id": "0b007747-fd71-47c0-a347-2a0ddcc24f80",
+      "name": "Передать в CRM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        460,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://crm.example.invalid/events",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json }}"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Metrazh CRM"
+        }
+      }
+    },
+    {
+      "id": "c3e26e35-2d21-490c-9711-65e5e70daa43",
+      "name": "Подтвердить доставку",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=http://127.0.0.1:8787/integrations/crm/ack/{{ $('Events').item.json.id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Metrazh Events"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Каждые 2 минуты": {
+      "main": [
+        [
+          {
+            "node": "Events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Events": {
+      "main": [
+        [
+          {
+            "node": "Передать в CRM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Передать в CRM": {
+      "main": [
+        [
+          {
+            "node": "Подтвердить доставку",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "timezone": "UTC"
+  },
+  "pinData": {}
+}

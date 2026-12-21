@@ -1,0 +1,82 @@
+{
+  "name": "Метраж · Подтверждённые платежи",
+  "active": false,
+  "nodes": [
+    {
+      "id": "aa0fcdd2-37e0-4c80-99ab-015ee80a2dda",
+      "name": "Оплата от доверенного адаптера",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        240
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "metrazh-confirmed",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "webhookId": "1c097550-cccc-414d-9d7e-cc2a2fc91a83",
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Metrazh Verified Source"
+        }
+      }
+    },
+    {
+      "id": "d55f9f2c-2f0c-4c97-8c02-22facb7fb6b6",
+      "name": "Учесть платёж",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        260,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8787/integrations/paid",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.body }}"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Metrazh Billing"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Оплата от доверенного адаптера": {
+      "main": [
+        [
+          {
+            "node": "Учесть платёж",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "timezone": "UTC"
+  },
+  "pinData": {}
+}

@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="/assets/m.svg" />
+    <title>Метраж · Управление</title>
+    <link rel="stylesheet" href="/assets/style.css" />
+    <script defer src="/assets/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap bar">
+        <strong><i>М</i> Метраж</strong><span>Центр управления</span
+        ><button hidden id="logout" class="light">Выйти</button>
+      </div>
+    </header>
+    <main class="wrap">
+      <form id="login" class="card">
+        <small>ДОСТУП ОПЕРАТОРА</small>
+        <h1>Вход в центр</h1>
+        <p>
+          Введите ключ оператора из терминала или хранилища секретов. Он останется в памяти этой
+          вкладки.
+        </p>
+        <label>Ключ оператора<input required type="password" id="token" autocomplete="off" /></label>
+        <button>Войти</button>
+      </form>
+      <section id="home" hidden>
+        <div class="bar title">
+          <h1>Компании</h1>
+          <button id="months" class="light">Отчёт CSV ↓</button
+          ><button id="refresh" class="light">Обновить</button><button id="new">＋ Подключить</button>
+        </div>
+        <div class="stats" id="stats"></div>
+        <div class="panel">
+          <div class="bar filters">
+            <input
+              type="search"
+              id="search"
+              placeholder="Поиск по названию или коду"
+              aria-label="Найти компанию"
+            />
+            <select id="filter" aria-label="Состояние">
+              <option value="">Все компании</option>
+              <option value="warn">Есть предупреждения</option>
+              <option value="late">Платёж просрочен</option>
+              <option value="off">На паузе</option>
+            </select>
+          </div>
+          <div class="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Компания</th>
+                  <th>Связь с VPS</th>
+                  <th>Тариф в месяц</th>
+                  <th>Дата платежа</th>
+                  <th>Расход ИИ</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="list"></tbody>
+            </table>
+          </div>
+          <p id="empty">Список пуст. Нажмите «Подключить», чтобы заполнить первый бланк.</p>
+        </div>
+        <div class="bottom">
+          <section class="panel">
+            <h2>События n8n</h2>
+            <div id="events"></div>
+          </section>
+          <section class="panel">
+            <h2>Последние платежи</h2>
+            <div id="payments"></div>
+          </section>
+        </div>
+      </section>
+    </main>
+    <dialog id="edit">
+      <div class="bar">
+        <h2 id="heading">Подключить компанию</h2>
+        <button class="light close" type="button">Закрыть</button>
+      </div>
+      <form id="company">
+        <small>01 &nbsp; КОМПАНИЯ И СКЛАД</small>
+        <div class="grid">
+          <label
+            >Название<input name="name" required minlength="2" maxlength="80" placeholder="Кабель Плюс"
+          /></label>
+          <label
+            >Код компании<input
+              name="code"
+              required
+              pattern="[a-z][a-z0-9\-]{1,39}"
+              placeholder="cable-plus"
+          /></label>
+          <label
+            >Контакт менеджера для покупателей<input
+              name="manager"
+              required
+              type="email"
+              placeholder="sales@example.test"
+          /></label>
+          <label
+            >Адрес центра для VPS<input
+              name="hub"
+              type="url"
+              required
+              placeholder="https://hub.example.test"
+          /></label>
+          <label
+            >Источник данных<select name="source">
+              <option value="excel">Excel · stock.xlsx</option>
+              <option value="json">1С · файл JSON</option>
+              <option value="http">1С · HTTPS только для чтения</option>
+            </select></label
+          >
+          <label
+            >Код склада<input name="warehouse" required value="main" pattern="[a-z][a-z0-9\-]{1,39}"
+          /></label>
+        </div>
+        <small>02 &nbsp; ПОДПИСКА И РАСХОДЫ</small>
+        <div class="grid">
+          <label
+            >Тариф<select name="plan">
+              <option>Старт</option>
+              <option>Бизнес</option>
+              <option>Про</option>
+              <option>Свой</option>
+            </select></label
+          >
+          <label>В месяц, ₽<input name="fee" type="number" value="5900" min="1" required /></label>
+          <label>Следующий платёж, UTC<input name="due" type="date" required /></label>
+          <label>VPS в месяц, ₽<input name="vps" type="number" value="1000" min="0" required /></label>
+          <label
+            >Порог уведомлений ИИ, $/мес.<input
+              name="budget"
+              type="number"
+              value="5"
+              min="0"
+              step="0.01"
+              required
+          /></label>
+          <label
+            >Курс для расчёта, ₽/$<input name="usd_rub" type="number" min="1" value="100" required
+          /></label>
+          <label class="check"><input name="ai" type="checkbox" />Использовать OpenRouter</label>
+          <label class="check"><input name="active" type="checkbox" checked />Подписка активна</label>
+        </div>
+        <p id="calc"></p>
+        <p>
+          Пауза исключает компанию из сводки и приостанавливает мониторинг. Почта на сервере продолжит
+          работу. Секреты вводятся отдельно на VPS.
+        </p>
+        <button>Сохранить и перейти к установке</button>
+      </form>
+    </dialog>
+    <dialog id="info">
+      <div class="bar">
+        <h2 id="name"></h2>
+        <button class="light close">Закрыть</button>
+      </div>
+      <div class="bar row">
+        <button id="modify" class="light">Изменить</button
+        ><button id="copy" class="light">Создать по образцу</button>
+      </div>
+      <div id="health"></div>
+      <small>УСТАНОВКА НА ЧИСТЫЙ VPS</small>
+      <p>1. Скачайте архив без ключей. Распакуйте на сервере и проверьте профиль.</p>
+      <button id="zip">Скачать ZIP для VPS ↓</button>
+      <pre>bash n9n/install.sh --check</pre>
+      <p>
+        2. Получите ключ, затем начните установку. Скопируйте ключ в скрытый запрос установщика. При
+        закрытии карточки ключ исчезнет.
+      </p>
+      <button id="rotate" class="light">Выпустить ключ узла</button>
+      <pre id="secret" hidden></pre>
+      <pre>sudo bash n9n/install.sh --install</pre>
+      <p>
+        3. Передайте выгрузку по инструкции n9n/VPS.md из архива. Проверьте связь в списке компаний.
+        Автоответы по умолчанию выключены.
+      </p>
+      <small>УЧЕСТЬ ПОДТВЕРЖДЁННУЮ ОПЛАТУ</small>
+      <form id="payment">
+        <p id="period"></p>
+        <label
+          >Номер операции из банка<input
+            id="ref"
+            required
+            pattern="[A-Za-z0-9_.:\-]{4,96}"
+            placeholder="bank-12345" /></label
+        ><button>Продлить на месяц</button>
+      </form>
+    </dialog>
+    <div id="notice" role="alert" hidden></div>
+  </body>
+</html>

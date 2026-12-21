@@ -16,7 +16,11 @@ CONFIG_ERROR = "Проверьте учётные данные службы и �
 POLICY_ERROR = "ИИ приостановлен. Проверьте доступ к OpenRouter, тип ключа, лимит и остаток."
 
 
-def credential(name: Literal["supplier", "gmail-password", "openrouter"]) -> str:
+def credential(
+    name: Literal[
+        "supplier", "gmail-password", "openrouter", "agent", "catalog-url", "catalog-token"
+    ],
+) -> str:
     location = os.environ.get("CREDENTIALS_DIRECTORY")
     if not location or not Path(location).is_absolute():
         raise SystemExit(CONFIG_ERROR)

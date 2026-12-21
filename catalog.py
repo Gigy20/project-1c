@@ -22,6 +22,8 @@ VERSION = 2
 
 
 def signature(source, folder):
+    if source == "export" and (folder / "sync.failed").exists():
+        raise SnapshotAgeError("Ошибочная выгрузка. Дождитесь успешной синхронизации.")
     if source == "bitrix":
         return f"{VERSION}:fixture:{int(time.time() // 60)}"
     try:

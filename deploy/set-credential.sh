@@ -12,7 +12,10 @@ case "$1" in
     supplier) prompt='Адрес тестового Gmail' ;;
     gmail-password) prompt='Пароль приложения Google' ;;
     openrouter) prompt='Обычный ключ OpenRouter с лимитом для одного клиента' ;;
-    *) echo 'Допустимы supplier, gmail-password, openrouter.' >&2; exit 1 ;;
+    agent) prompt='Ключ узла из центра N9N' ;;
+    catalog-url) prompt='HTTPS адрес тестовой выгрузки' ;;
+    catalog-token) prompt='Ключ только чтения выгрузки' ;;
+    *) echo 'Нет такой настройки.' >&2; exit 1 ;;
 esac
 validate_input() {
     local value
@@ -20,6 +23,9 @@ validate_input() {
     case "$1" in
         supplier) [[ $value =~ ^[a-zA-Z0-9.]{3,64}@gmail[.]com$ ]] || return 1 ;;
         gmail-password) [[ ${value// /} =~ ^[a-zA-Z0-9]{16}$ ]] || return 1 ;;
+        agent) [[ $value =~ ^[a-zA-Z0-9_-]{48}$ ]] || return 1 ;;
+        catalog-url) [[ $value == https://* ]] || return 1 ;;
+        catalog-token) [[ -n $value ]] || return 1 ;;
         openrouter) [[ $value =~ ^sk-or-[A-Za-z0-9_-]{20,}$ ]] || return 1 ;;
     esac
     builtin printf '%s' "$value"

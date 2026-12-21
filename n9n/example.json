@@ -1,0 +1,13 @@
+{
+  "company": "cable-plus",
+  "warehouse": "main",
+  "currency": "RUB",
+  "price_type": "public_vat_included",
+  "complete": true,
+  "as_of": "2026-01-01T10:00:00Z",
+  "count": 2,
+  "rows": [
+    {"name": "ВВГнг 3×2,5", "sku": "C25", "unit": "м", "price": 8900, "amount": 160, "reserved": 60, "longest": 100},
+    {"name": "ВВГнг 3×1,5", "sku": "C15", "unit": "м", "price": 6300, "amount": 350, "reserved": 50, "longest": 250}
+  ]
+}

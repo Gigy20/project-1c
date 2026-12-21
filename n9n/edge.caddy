@@ -1,0 +1,16 @@
+# Replace with the dedicated hostname reachable through the private network.
+hub.example.invalid {
+    @agent {
+        path /agent/pulse
+        method POST
+    }
+    handle @agent {
+        request_body {
+            max_size 8KB
+        }
+        reverse_proxy 127.0.0.1:8787
+    }
+    handle {
+        respond 404
+    }
+}

@@ -24,6 +24,7 @@ from catalog import INTERVAL, snapshot, watching
 from dialogue import Dialogue
 from gemini import active_queue, clarify
 from mail_queue import Duplicate, Journal, Retry, Throttled, backoff
+from n9n.metrics import queue
 from options import fresh_text, request_specs
 from quotes import MANAGER, quote
 from reservations import Book, Line, StockConflict, manage, staff_approval
@@ -243,6 +244,8 @@ def wait_for_mail(box, account, mailbox=None, notify=None):
         if inbox(box) != validity:
             raise RuntimeError
         result = poll(box, mailbox, review)
+        if mailbox.automatic:
+            queue(mailbox.journal)
         if result:
             return result
         time.sleep(10)

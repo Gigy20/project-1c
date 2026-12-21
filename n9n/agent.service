@@ -1,0 +1,21 @@
+[Unit]
+Description=Metrazh stock sync and anonymous heartbeat
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=metrazh
+Group=metrazh
+WorkingDirectory=/opt/metrazh
+UMask=0077
+LoadCredentialEncrypted=agent:/etc/credstore.encrypted/metrazh-agent
+ExecStart=/opt/metrazh/.venv/bin/python -EsBu -m n9n.agent tick
+TimeoutStartSec=120
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/metrazh/data
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LimitCORE=0

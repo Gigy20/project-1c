@@ -1,5 +1,9 @@
 # Метраж
 
+**Ветка N9N · [Подключить компанию и настроить n8n](n9n/README.md)**
+
+Для Windows откройте `Start-N9N.cmd` после установки uv. На Linux или macOS выполните `uv run --locked --python 3.12 python -B -m n9n.hub`. В браузере откройте http://127.0.0.1:8787, вставьте ключ из терминала и нажмите «Подключить». Карточка формирует отдельный ZIP для VPS. Для локальной проверки не нужны n8n, Gmail, 1С и API-ключи. Ниже описан отдельный учебный стенд продаж.
+
 Локальный стенд для проверки заявок оптовому поставщику. Используйте вымышленные данные. Интерфейс, обработчик Gmail и склад работают на вашем компьютере. Сайт и встроенный SMTP слушают только 127.0.0.1. Запуск сайта сам по себе не обращается в Gmail.
 
 ![Предпросмотр заявки и склада](docs/demo.png)
@@ -7,7 +11,7 @@
 ## Первый запуск
 
 1. Установите [uv](https://docs.astral.sh/uv/getting-started/installation/). Для Windows можно выполнить в PowerShell `winget install --id=astral-sh.uv -e`, затем открыть новый терминал.
-2. Войдите в GitHub, откройте ветку [codex/opt-sales](https://github.com/Gigy20/project-1c/tree/codex/opt-sales), выберите **Code → Download ZIP**. Распакуйте и откройте терминал в папке с pyproject.toml. Альтернатива при настроенном Git — `git clone --branch codex/opt-sales --single-branch https://github.com/Gigy20/project-1c.git`, затем `cd project-1c`.
+2. Войдите в GitHub, откройте ветку [N9N](https://github.com/Gigy20/project-1c/tree/N9N), выберите **Code → Download ZIP**. Распакуйте и откройте терминал в папке с pyproject.toml. Альтернатива при настроенном Git — `git clone --branch N9N --single-branch https://github.com/Gigy20/project-1c.git`, затем `cd project-1c`.
 3. Выполните по очереди
 
 ```sh

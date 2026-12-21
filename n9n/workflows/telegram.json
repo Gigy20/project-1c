@@ -1,0 +1,151 @@
+{
+  "name": "Метраж · Состояние и подписки в Telegram",
+  "active": false,
+  "nodes": [
+    {
+      "id": "cd74f876-f4a1-4b30-a404-194f87404fd1",
+      "name": "Каждые 2 минуты",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        240
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "00368062-2f4c-4da6-be70-668a310af7b4",
+      "name": "Events",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8787/integrations/telegram/claim",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Metrazh Events"
+        }
+      }
+    },
+    {
+      "id": "b7b95499-6ae0-402a-ac75-9a48b8d5c281",
+      "name": "Личный чат оператора",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        460,
+        240
+      ],
+      "parameters": {
+        "operation": "sendMessage",
+        "chatId": "REPLACE_PRIVATE_CHAT_ID",
+        "text": "={{ $json.message }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "name": "Metrazh Operator"
+        }
+      }
+    },
+    {
+      "id": "ba962c6d-00db-4f3e-8a30-225784921cc8",
+      "name": "Подтвердить доставку",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=http://127.0.0.1:8787/integrations/telegram/ack/{{ $('Events').item.json.id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Metrazh Events"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Каждые 2 минуты": {
+      "main": [
+        [
+          {
+            "node": "Events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Events": {
+      "main": [
+        [
+          {
+            "node": "Личный чат оператора",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Личный чат оператора": {
+      "main": [
+        [
+          {
+            "node": "Подтвердить доставку",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "timezone": "UTC"
+  },
+  "pinData": {}
+}
