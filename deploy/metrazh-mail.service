@@ -1,0 +1,29 @@
+[Unit]
+Description=Metrazh test mailbox (automatic replies)
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=600
+StartLimitBurst=8
+
+[Service]
+Type=simple
+User=metrazh
+Group=metrazh
+WorkingDirectory=/opt/metrazh
+LoadCredentialEncrypted=supplier:/etc/credstore.encrypted/metrazh-supplier
+LoadCredentialEncrypted=gmail-password:/etc/credstore.encrypted/metrazh-gmail-password
+LoadCredentialEncrypted=openrouter:/etc/credstore.encrypted/metrazh-openrouter
+ExecStart=/usr/bin/env /opt/metrazh/.venv/bin/python -Bu /opt/metrazh/gmail_test.py --service --source excel --gemini
+Restart=on-failure
+RestartSec=30
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/metrazh/data
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

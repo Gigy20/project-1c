@@ -3,9 +3,14 @@
 import http.client
 import json
 import re
+from contextvars import ContextVar
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
+
+from mail_queue import Journal, Retry
+
+active_queue: ContextVar[Journal | None] = ContextVar("active_queue", default=None)
 
 MODEL = "google/gemini-3.5-flash-lite"
 CORES = {
@@ -104,6 +109,9 @@ def structured(tokens, key, schema, prompt):
             },
         },
     }
+    journal = active_queue.get()
+    if journal:
+        journal.rate("model", 12)
     conn = http.client.HTTPSConnection("openrouter.ai", timeout=20)
     try:
         conn.request(
@@ -113,12 +121,20 @@ def structured(tokens, key, schema, prompt):
             {"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
         )
         res = conn.getresponse()
+        if journal and (res.status in (408, 429) or 500 <= res.status < 600):
+            raise Retry(
+                f"OpenRouter HTTP {res.status}", res.getheader("Retry-After"), provider=True
+            )
         if res.status != 200:
             print(f"OpenRouter HTTP {res.status}. Проверьте ключ, баланс и доступ к модели.")
             return None
         choice = json.loads(res.read(65536))["choices"][0]
         if choice["finish_reason"] == "stop":
             return schema.model_validate_json(choice["message"]["content"])
+    except (OSError, http.client.HTTPException) as exc:
+        if journal:
+            raise Retry("Нет связи с OpenRouter", provider=True) from exc
+        raise
     finally:
         conn.close()
 

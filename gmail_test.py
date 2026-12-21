@@ -1,13 +1,16 @@
-"""Тест Gmail с раздельными диалогами и ручным подтверждением отправки."""
+"""Gmail demo. Interactive approval by default, unattended test service by explicit opt-in."""
 
 import argparse
 import getpass
 import imaplib
+import os
 import re
 import smtplib
+import socket
 import sqlite3
 import ssl
 import time
+from contextlib import closing, nullcontext
 from dataclasses import dataclass, field
 from email import policy
 from email.message import EmailMessage
@@ -16,14 +19,17 @@ from email.utils import make_msgid
 from pathlib import Path
 from urllib.parse import quote as urlquote
 
+from pydantic import TypeAdapter
+
 from dialogue import Dialogue
-from gemini import clarify
+from gemini import active_queue, clarify
+from mail_queue import Journal, Retry, Throttled, backoff
 from options import fresh_text, request_specs
 from quotes import MANAGER, quote
 from reservations import Book, Line, StockConflict, manage, staff_approval
 from services import setup
 from sources import ROOT, SnapshotAgeError, init, snapshot
-from spam_review import SpamReview
+from spam_review import SpamReview, candidate
 
 
 def address(value):
@@ -103,9 +109,13 @@ def extract_message(msg, account, pending):
     return buyer, subject, key, body
 
 
+class InboxUnavailable(RuntimeError):
+    """Stop reading until the intended folder has been selected again."""
+
+
 def inbox(box):
     if box.select("INBOX", readonly=True)[0] != "OK":
-        raise RuntimeError
+        raise InboxUnavailable("inbox")
     return int(box.response("UIDVALIDITY")[1][0])
 
 
@@ -116,6 +126,18 @@ class Conversation:
     buyer: str
     dialog: Dialogue = field(default_factory=Dialogue)
     references: list[str] = field(default_factory=list)
+
+
+# Retain the state needed for the next turn, excluding the subject, body and addresses.
+STATE = TypeAdapter(tuple[int, Dialogue, list[str]])
+
+
+def save_context(thread, msg):
+    d = thread.dialog
+    if d.closed or not (d.facts or d.cart.choices or d.cart.code):
+        return None
+    ids = thread.references
+    return STATE.dump_json((thread.number, d, [ids[0], *ids[1:][-14:], str(msg["Message-ID"])]))
 
 
 @dataclass
@@ -129,11 +151,24 @@ class Mailbox:
     waiting: dict[str, Conversation] = field(default_factory=dict)
     seen: set[tuple[str, str]] = field(default_factory=set)
     review: SpamReview | None = None
+    journal: Journal | None = None
+    automatic: bool = False
+
+    def resume(self, msg, parent):
+        if not self.journal:
+            return self.waiting.get(parent)
+        if not parent:
+            return None
+        buyer = sender(msg, self.account)
+        if buyer and (data := self.journal.context(parent, buyer)):
+            number, dialog, refs = STATE.validate_json(data)
+            return Conversation(number, self.account, buyer, dialog, refs)
+        return None
 
     def receive(self, raw):
         msg = BytesParser(policy=policy.default).parsebytes(raw)
         parent = str(msg.get("In-Reply-To", ""))
-        thread = self.waiting.get(parent)
+        thread = self.resume(msg, parent)
         pending = (thread.buyer, parent) if thread else None
         mail = extract_message(msg, self.account, pending)
         if not mail:
@@ -141,6 +176,12 @@ class Mailbox:
                 print("[Менеджеру] Ответ не прошёл проверки. Проверьте цепочку в Gmail.")
             return None
         buyer, _, key, _ = mail
+        if self.journal and self.journal.uid:
+            if self.automatic and not thread and not candidate(msg):
+                return None
+            if not self.journal.claim(buyer, key, parent):
+                return None
+            return mail, thread or Conversation(self.journal.uid, self.account, buyer)
         if (buyer, key) in self.seen or key in self.waiting:
             print("Повторный идентификатор письма. Пропускаю.")
             return None
@@ -180,40 +221,92 @@ def wait_for_mail(box, account, mailbox=None, notify=None):
     if mailbox.validity is None:
         mailbox.validity = validity
         mailbox.cursor = int(box.response("UIDNEXT")[1][0])
-        print(
-            f"Отправьте новое письмо с другого адреса на {account}. Тема любая, можно оставить пустой. Проверяю также «Спам» за сутки.",
-            flush=True,
-        )
+        if mailbox.journal:
+            mailbox.cursor = mailbox.journal.start(validity, mailbox.cursor)
+            mailbox.journal.reconcile(box)
+        if mailbox.automatic:
+            print("Тестовая служба готова. Автоответы включены.")
+        else:
+            print(
+                f"Отправьте новое письмо с другого адреса на {account}. Тема любая, можно оставить пустой. Проверяю также «Спам» за сутки.",
+                flush=True,
+            )
     elif validity != mailbox.validity:
         raise RuntimeError("UIDVALIDITY")
     else:
-        print(
-            f"Жду новые заявки и ответы 10 минут. Открытых диалогов — {len(mailbox.waiting)}.",
-            flush=True,
-        )
+        print("Проверяю очередь и новые письма.", flush=True)
     until = time.monotonic() + 600
     while time.monotonic() < until:
         review.check(box)
         # Даже после сбоя проверки спама читаем заявки только из заново открытых входящих.
         if inbox(box) != validity:
             raise RuntimeError
-        query = f"UID {mailbox.cursor}:* SMALLER 65536"
-        code, ids = box.uid("search", None, query)
-        if code != "OK":
-            raise RuntimeError
-        for uid in sorted(map(int, ids[0].split())):
-            if uid < mailbox.cursor:
-                continue
-            code, data = box.uid("fetch", str(uid), "(X-GM-THRID X-GM-MSGID BODY.PEEK[])")
-            if code != "OK" or not data or not isinstance(data[0], tuple):
-                raise RuntimeError
-            mailbox.cursor = uid + 1
-            result = mailbox.receive(data[0][1])
-            if result:
-                return result
-            review.review(data[0][1], data[0][0], "inbox")
+        result = poll(box, mailbox, review)
+        if result:
+            return result
         time.sleep(10)
     return None
+
+
+def poll(box, mailbox, review):
+    journal = mailbox.journal
+    if journal:
+        # Не загружать повторно всю очередь, пока отправка ограничена.
+        try:
+            journal.rate("smtp", 20, reserve=False)
+        except Throttled:
+            return None
+    if journal and journal.ready():
+        return fetch_ready(box, mailbox, review)
+    query = f"UID {mailbox.cursor}:* SMALLER 65536"
+    code, ids = box.uid("search", None, query)
+    if code != "OK":
+        raise imaplib.IMAP4.abort("search")
+    batch = sorted(i for i in map(int, ids[0].split()) if i >= mailbox.cursor)[:100]
+    if journal:
+        journal.enqueue(batch)
+        if batch:
+            mailbox.cursor = batch[-1] + 1
+        journal.ready()
+        return fetch_ready(box, mailbox, review)
+    for uid in batch:
+        mailbox.cursor = uid + 1
+        result = fetch_one(box, mailbox, review, uid)
+        if result:
+            return result
+    return None
+
+
+def fetch_ready(box, mailbox, review):
+    journal = mailbox.journal
+    for _ in range(25):
+        if not journal.uid:
+            break
+        try:
+            result = fetch_one(box, mailbox, review, journal.uid)
+            if result:
+                return result
+            journal.finish("ignored")
+        except Throttled as exc:
+            journal.delay(exc)
+        except (ValueError, LookupError, RecursionError):
+            print(f"[Менеджеру] Не удалось разобрать письмо UID {journal.uid}.")
+            journal.finish("review")
+        journal.ready()
+    return None
+
+
+def fetch_one(box, mailbox, review, uid):
+    code, data = box.uid("fetch", str(uid), "(X-GM-THRID X-GM-MSGID BODY.PEEK[])")
+    if code != "OK":
+        raise imaplib.IMAP4.abort("fetch")
+    if not data or not isinstance(data[0], tuple):
+        raise ValueError("UID больше недоступен")
+    meta, raw = data[0]
+    result = mailbox.receive(raw)
+    if not result:
+        review.review(raw, meta, "inbox")
+    return result
 
 
 def response(
@@ -334,11 +427,30 @@ def main():
     mode.add_argument(
         "--reserves", action="store_true", help="Управлять тестовыми резервами локально"
     )
+    mode.add_argument(
+        "--service",
+        action="store_true",
+        help="Автоответы в выделенном тестовом ящике, без резервов",
+    )
+    parser.add_argument(
+        "--continuous", action="store_true", help="Продолжать опрос после десяти минут ожидания"
+    )
     parser.add_argument("--gemini", action="store_true")
     parser.add_argument("--telegram", action="store_true")
     parser.add_argument("--check-services", action="store_true")
     parser.add_argument("--telegram-only", action="store_true")
     args = parser.parse_args()
+    if args.service:
+        args.continuous = True
+        args.dialog = True
+        if args.telegram or args.telegram_only or args.check_services:
+            parser.error("Служба работает без интерактивной настройки.")
+        account, password, key = service_credentials(args.gemini)
+        init()
+        run_mail(args, account, password, key, None)
+        return
+    if args.continuous and not args.dialog:
+        parser.error("--continuous требует --dialog")
     if args.telegram_only:
         print(
             "Проверка Telegram без Gmail и OpenRouter. Бот отправит одно тестовое сообщение в привязанный личный чат."
@@ -390,12 +502,55 @@ def preview_notice(notify, args, msg, dialog, account, key):
         )
 
 
+def service_credentials(gemini):
+    folder = os.environ.get("CREDENTIALS_DIRECTORY")
+    if not folder:
+        raise SystemExit("Для службы нужны защищённые учётные данные systemd.")
+
+    def read(name):
+        return (Path(folder) / name).read_text(encoding="utf-8").strip()
+
+    account = address(read("supplier"))
+    password = "".join(read("gmail-password").split())
+    key = read("openrouter") if gemini else ""
+    if not re.fullmatch("[a-zA-Z0-9]{16}", password) or (
+        gemini and not re.fullmatch(r"sk-or-[A-Za-z0-9_-]{20,}", key)
+    ):
+        raise SystemExit("Проверьте учётные данные службы.")
+    return account, password, key
+
+
 def run_mail(args, account, password, router_key, notify):
-    print("Подключаюсь к Gmail…")
     ctx = ssl.create_default_context()
-    with imaplib.IMAP4_SSL("imap.gmail.com", 993, ssl_context=ctx, timeout=20) as box:
-        box.login(account, password)
-        handle_inbox(box, ctx, args, account, password, router_key, notify)
+    storage = (
+        closing(Journal(ROOT, account, args.source, args.service)) if args.dialog else nullcontext()
+    )
+    with storage as journal:
+        failures = 0
+        while True:
+            try:
+                print("Подключаюсь к Gmail…")
+                with imaplib.IMAP4_SSL("imap.gmail.com", 993, ssl_context=ctx, timeout=20) as box:
+                    box.login(account, password)
+                    action = handle_inbox(
+                        box, ctx, args, account, password, router_key, notify, journal
+                    )
+                if action != "reconnect":
+                    return
+                failures = 0
+            except (
+                imaplib.IMAP4.abort,
+                InboxUnavailable,
+                TimeoutError,
+                ConnectionError,
+                ssl.SSLEOFError,
+                socket.gaierror,
+            ) as exc:
+                if not journal or (failures >= 4 and not args.continuous):
+                    raise SystemExit("Связь с Gmail прервана. Очередь диалогов сохранена.") from exc
+                print("Нет связи с Gmail. Повторяю подключение.")
+                time.sleep(backoff(failures))
+                failures += 1
 
 
 def send_decision(dialog, notify, ledger, buyer):
@@ -421,8 +576,8 @@ def send_decision(dialog, notify, ledger, buyer):
     return "stop" if answer == "стоп" else "skip"
 
 
-def handle_inbox(box, ctx, args, account, password, router_key, notify):
-    mailbox = Mailbox(account)
+def handle_inbox(box, ctx, args, account, password, router_key, notify, journal):
+    mailbox = Mailbox(account, journal=journal, automatic=args.service)
     ledger = Book(
         ROOT,
         account,
@@ -430,24 +585,54 @@ def handle_inbox(box, ctx, args, account, password, router_key, notify):
         lambda: snapshot(args.source),
         approve=lambda buyer, lines, requested: staff_approval(buyer, lines, requested, notify),
     )
-    book = ledger if args.dialog else None
-    if book:
-        print(
-            "Учебный резерв требует вашего одобрения. Покупатель может отменить свой резерв. Отправка письма подтверждается отдельно."
-        )
+    if args.dialog and not args.service:
+        print("Учебный резерв требует одобрения. Отправка письма подтверждается отдельно.")
     while True:
         result = wait_for_mail(box, account, mailbox, notify=notify)
         if result is None:
+            if args.continuous or (journal and journal.pending()):
+                return "reconnect"
             print("За 10 минут подходящих писем не найдено.")
             if notify:
                 notify("Ожидание писем завершено. Для новой проверки запустите Start-Gmail.cmd.")
             return
-        (buyer, subject, key, body), thread = result
-        if thread.account != account or thread.buyer != buyer:
-            raise ValueError
-        dialog = thread.dialog
-        references = thread.references
-        print(f"Заявка №{thread.number}. Проверяю письмо.")
+        current = journal if journal and journal.uid else None
+        action = attempt(result, mailbox, ledger, args, router_key, notify, current, ctx, password)
+        if action == "stop" or not args.dialog:
+            return
+
+
+def attempt(result, mailbox, ledger, args, router_key, notify, current, ctx, password):
+    try:
+        return process(result, mailbox, ledger, args, router_key, notify, current, ctx, password)
+    except (Retry, Throttled) as exc:
+        if not current:
+            raise
+        current.delay(exc)
+        return None
+    except SnapshotAgeError:
+        if not current:
+            raise
+        print("[Склад] Устарела выгрузка. Обновите файл. Заявка остаётся в очереди.")
+        current.delay(Throttled(time.time() + 300))
+        return None
+    except (ValueError, LookupError, RecursionError):
+        if not current or not current.uid:
+            raise
+        current.manual("Не удалось безопасно подготовить ответ. Проверьте заявку.")
+        return None
+
+
+def process(result, mailbox, ledger, args, router_key, notify, journal, ctx, password):
+    (buyer, subject, key, body), thread = result
+    account = mailbox.account
+    if thread.account != account or thread.buyer != buyer:
+        raise ValueError
+    dialog = thread.dialog
+    references = thread.references
+    print(f"Заявка №{thread.number}. Проверяю письмо.")
+    scope = active_queue.set(journal)
+    try:
         msg = response(
             account,
             buyer,
@@ -457,13 +642,21 @@ def handle_inbox(box, ctx, args, account, password, router_key, notify):
             args.source,
             router_key,
             dialog=dialog,
-            book=book,
+            book=ledger if args.dialog and not args.service else None,
             read_stock=ledger.available,
             root=references[0] if references else None,
         )
+    finally:
+        active_queue.reset(scope)
+    references.append(key)
+    msg.replace_header("References", " ".join(references[-16:]))
+    if args.service:
+        if dialog.closed or MANAGER in msg.get_content():
+            print(f"[Менеджеру] UID {journal.uid}. Проверьте письмо в Gmail.")
+            journal.finish("review")
+            return
+    else:
         preview_notice(notify, args, msg, dialog, account, key)
-        references.append(key)
-        msg.replace_header("References", " ".join(references[-16:]))
         if not (args.send_once or args.dialog):
             print("Только просмотр. Отправки нет.\n", msg.get_content())
             return
@@ -471,21 +664,54 @@ def handle_inbox(box, ctx, args, account, password, router_key, notify):
             f"Заявка №{thread.number}. Отправитель — {account}. Получатель — {buyer}\n{msg.get_content()}"
         )
         decision = send_decision(dialog, notify, ledger, buyer)
-        if decision == "stop":
-            return
-        if decision == "skip":
-            if args.dialog:
-                continue
-            return
+        if decision != "send":
+            if journal and decision == "skip":
+                journal.finish("skipped")
+            return decision
+    if journal:
+        journal.rate("smtp", 20)
+    if not deliver(ctx, account, password, buyer, msg, thread, journal):
+        return
+    print("Gmail принял тестовый ответ.")
+    if notify:
+        notify("Gmail принял тестовый ответ.")
+    if args.dialog and not journal:
+        mailbox.sent(thread, msg)
+
+
+def deliver(ctx, account, password, buyer, msg, thread, journal):
+    started = False
+    accepted = False
+    try:
         with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ctx, timeout=20) as smtp:
             smtp.login(account, password)
+            if journal:
+                journal.sending(str(msg["Message-ID"]), save_context(thread, msg))
+            started = True
             smtp.send_message(msg, from_addr=account, to_addrs=[buyer])
-        print("Gmail принял тестовый ответ.")
-        if notify:
-            notify("Gmail принял тестовый ответ.")
-        if not args.dialog:
-            return
-        mailbox.sent(thread, msg)
+            accepted = True
+            if journal:
+                journal.finish("sent")
+    except (OSError, smtplib.SMTPException) as exc:
+        if accepted:
+            return True
+        if not journal or (
+            isinstance(exc, smtplib.SMTPAuthenticationError) and exc.smtp_code >= 500
+        ):
+            raise
+        code = getattr(exc, "smtp_code", None)
+        if isinstance(exc, smtplib.SMTPRecipientsRefused):
+            code = exc.recipients.get(buyer, (550,))[0]
+        if code is not None:
+            if 400 <= code < 500:
+                raise Retry(f"SMTP {code}") from exc
+            print(f"[Менеджеру] UID {journal.uid}. Gmail отказал в отправке.")
+            journal.finish("review")
+            return False
+        if not started:
+            raise Retry("Нет связи с SMTP") from exc
+        raise ConnectionError("Неизвестен статус SMTP") from exc
+    return True
 
 
 if __name__ == "__main__":

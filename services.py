@@ -5,20 +5,45 @@ import re
 import socket
 import sqlite3
 import ssl
+import time
 from contextlib import closing
 from decimal import Decimal
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 
 from gemini import MODEL, extract, product
+from mail_queue import backoff, retry_after
 from monitor import pair, request, telegram_client
 
 DATA = Path(__file__).parent / "data"
 
 
+def key_metadata(key):
+    for attempt in range(3):
+        try:
+            return request("https://openrouter.ai/api/v1/key", token=key, timeout_seconds=10)[
+                "data"
+            ]
+        except HTTPError as exc:
+            if attempt == 2 or not (exc.code == 429 or 500 <= exc.code < 600):
+                raise
+            now = time.time()
+            pause = max(
+                backoff(attempt),
+                retry_after(exc.headers.get("Retry-After"), now) - now,
+            )
+            if pause > 60:
+                raise SystemExit(
+                    f"OpenRouter HTTP {exc.code}. Повторите вход через {int(pause) + 1} с или запустите без ИИ."
+                ) from None
+            print(f"OpenRouter HTTP {exc.code}. Повтор проверки ключа через {int(pause) + 1} с.")
+            time.sleep(pause)
+    raise RuntimeError
+
+
 def check_key(key):
     try:
-        info = request("https://openrouter.ai/api/v1/key", token=key, timeout_seconds=10)["data"]
+        info = key_metadata(key)
         if info["limit"] is None:
             return "OpenRouter принял ключ. Лимит ключа не задан."
         cap, left = Decimal(info["limit"]), Decimal(info["limit_remaining"])
