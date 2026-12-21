@@ -189,7 +189,7 @@ class Journal:
             is not None
         )
 
-    def claim(self, mail, parent, metadata):
+    def claim(self, mail, parent, metadata, *, manual=False):
         buyer, subject, key, body = mail
         identity = token(buyer + "\0" + key)
         previous = self.db.execute("SELECT identity FROM jobs WHERE uid=?", (self.uid,)).fetchone()[
@@ -214,7 +214,9 @@ class Journal:
             with self.db:
                 self.db.execute(
                     "UPDATE jobs SET identity=?,owner=?,parent=? WHERE uid=?",
-                    (identity, token(buyer), parent or None, self.uid),
+                    # Only automated turns consume the unique parent. Distinct manual
+                    # replies share an offer but still pass both duplicate checks.
+                    (identity, token(buyer), None if manual else parent or None, self.uid),
                 )
                 self.db.execute("INSERT INTO requests VALUES(?,?,?)", (self.uid, digest, received))
         except sqlite3.IntegrityError:

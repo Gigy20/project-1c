@@ -134,7 +134,7 @@ STATE = TypeAdapter(tuple[int, Dialogue, list[str]])
 
 def save_context(thread, msg):
     d = thread.dialog
-    if d.closed or not (d.facts or d.cart.choices or d.cart.code):
+    if not d.keeps_context:
         return None
     ids = thread.references
     return STATE.dump_json((thread.number, d, [ids[0], *ids[1:][-14:], str(msg["Message-ID"])]))
@@ -179,7 +179,8 @@ class Mailbox:
         if self.journal and self.journal.uid:
             if self.automatic and not thread and not candidate(msg):
                 return None
-            if not self.journal.claim(mail, parent, metadata):
+            manual = thread is not None and thread.dialog.partial_offer
+            if not self.journal.claim(mail, parent, metadata, manual=manual):
                 return None
             return mail, thread or Conversation(self.journal.uid, self.account, buyer)
         if (buyer, key) in self.seen or key in self.waiting:
@@ -187,7 +188,8 @@ class Mailbox:
             return None
         self.seen.add((buyer, key))
         if thread:
-            del self.waiting[parent]
+            if not thread.dialog.partial_offer:
+                del self.waiting[parent]
         else:
             self.count += 1
             thread = Conversation(self.count, self.account, buyer)
@@ -200,9 +202,7 @@ class Mailbox:
             or msg["To"] != thread.buyer
         ):
             raise ValueError
-        if (
-            thread.dialog.facts or thread.dialog.cart.choices or thread.dialog.cart.code
-        ) and not thread.dialog.closed:
+        if thread.dialog.keeps_context:
             key = str(msg["Message-ID"])
             if key in self.waiting:
                 raise ValueError
@@ -365,7 +365,9 @@ def initial_quote(body, load, state, router_key, book):
     facts = state.facts
     result = quote(body, load)
     lines = result["lines"]
-    if book and lines and all(row["qty"] == row["want"] for row in lines):
+    short = any(row["qty"] < row["want"] for row in lines)
+    state.partial_offer = short and any(row["qty"] > 0 for row in lines)
+    if book and lines and not short:
         state.cart.choices = (
             tuple(Line(row["name"], row["want"], row["price"], row["single"]) for row in lines),
         )
@@ -518,10 +520,14 @@ def preview_notice(notify, args, msg, dialog, account, key):
         else:
             notify("Подготовлен текст для просмотра. Отправка отключена.")
     if dialog.closed or MANAGER in msg.get_content():
-        print("Открыть письмо для ручной проверки в Gmail")
-        print(
-            f"https://mail.google.com/mail/u/?authuser={urlquote(account, safe='')}#search/rfc822msgid%3A{urlquote(key[1:-1], safe='')}"
-        )
+        review_link(account, key)
+
+
+def review_link(account, key):
+    print("Открыть письмо для ручной проверки в Gmail")
+    print(
+        f"https://mail.google.com/mail/u/?authuser={urlquote(account, safe='')}#search/rfc822msgid%3A{urlquote(key[1:-1], safe='')}"
+    )
 
 
 def service_credentials(gemini):
@@ -641,6 +647,21 @@ def attempt(result, mailbox, ledger, args, router_key, notify, current, ctx, pas
         return None
 
 
+def review_partial_reply(thread, key, service, notify, journal):
+    reason = (
+        f"Покупатель ответил на частичное предложение по заявке №{thread.number}. "
+        "Проверьте письмо в Gmail. Резерв не оформлен."
+    )
+    if journal:
+        journal.manual(reason)
+    else:
+        print("[Менеджеру] " + reason)
+    if not service:
+        review_link(thread.account, key)
+    if notify:
+        notify(reason)
+
+
 def process(result, mailbox, ledger, args, router_key, notify, journal, ctx, password):
     (buyer, subject, key, body), thread = result
     account = mailbox.account
@@ -649,6 +670,9 @@ def process(result, mailbox, ledger, args, router_key, notify, journal, ctx, pas
     dialog = thread.dialog
     references = thread.references
     print(f"Заявка №{thread.number}. Проверяю письмо.")
+    if dialog.partial_offer:
+        review_partial_reply(thread, key, args.service, notify, journal)
+        return
     scope = active_queue.set(journal)
     try:
         msg = response(

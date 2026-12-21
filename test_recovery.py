@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import gmail_test as gm
+from sources import init, snapshot
 from test_mailbox import ACCOUNT, ORDER_A, A, B, letter
 
 
@@ -23,7 +24,7 @@ class Recovery(unittest.TestCase):
         self.box.uid.side_effect = self.imap
         self.enterContext(patch("gmail_test.ROOT", self.root))
         self.review = self.enterContext(patch("gmail_test.SpamReview")).return_value.review
-        self.enterContext(patch("builtins.print"))
+        self.output = self.enterContext(patch("builtins.print"))
         self.enterContext(patch("time.sleep"))
         self.enterContext(patch("gmail_test.time.monotonic", side_effect=range(0, 100000, 100)))
         self.enterContext(patch("imaplib.IMAP4_SSL")).return_value.__enter__.return_value = self.box
@@ -40,12 +41,75 @@ class Recovery(unittest.TestCase):
             return "OK", [" ".join(str(i) for i in self.messages if i >= start).encode()]
         return "OK", [(b"", self.messages[int(args[0])])]
 
-    def session(self, key="", notify=None):
+    def session(self, key="", notify=None, *, items=None):
         with (
             patch("builtins.input", return_value="да"),
-            patch("gmail_test.snapshot", return_value=[]),
+            patch("gmail_test.snapshot", return_value=items or []),
         ):
             gm.run_mail(self.args, ACCOUNT, "dummy", key, notify)
+
+    def test_context_before_partial_offers(self):
+        # Serialized with 50f80b9, before the partial_offer field was introduced.
+        legacy = (
+            '[7,{"facts":{"intent":"cable","cores":3,"meters":20,"section":"","material":"медь"},'
+            '"offered":[],"history":[],"closed":false,"needs_confirmation":false,'
+            '"pending_section":"","cart":{"choices":[],"code":null}},'
+            '["<in@example.test>","<out@example.test>"]]'
+        )
+        number, dialog, refs = gm.STATE.validate_json(legacy)
+        self.assertEqual(number, 7)
+        self.assertEqual(refs[-1], "<out@example.test>")
+        self.assertFalse(dialog.partial_offer)
+        self.assertTrue(dialog.keeps_context)
+        self.assertEqual(dialog.facts, gm.request_specs(ORDER_A))
+
+    def test_partial_offer_reply_after_restart(self):
+        init(self.root)
+        self.session()
+        self.messages[1] = letter(A, "order", "ВВГнг 3×2,5 — 150 м\nВВГнг 3×1,5 — 200 м")
+        self.session(items=snapshot("excel", self.root))
+        offer = self.smtp.send_message.call_args.args[0]
+        self.assertIn("21 500", offer.get_content())
+        parent = offer["Message-ID"]
+        text = "Беру 100 и 200 м, когда забрать?"
+        self.messages[2] = letter(B, "foreign", text, parent)
+        self.messages[3] = letter(A, "reply", text, parent)
+        self.messages[4] = letter(A, "copy", text, parent)
+        notify = Mock()
+        with patch("gmail_test.response") as response:
+            self.session(notify=notify)
+            self.session(notify=notify)
+            response.assert_not_called()
+        self.assertEqual(self.states(), ["sent", "ignored", "review", "ignored"])
+        self.smtp.send_message.assert_called_once()
+        alerts = [c.args[0] for c in notify.call_args_list if c.args[0].startswith("Письмо №")]
+        self.assertEqual(len(alerts), 1)
+        self.assertIn("Письмо №3", alerts[0])
+        self.assertIn("частич", alerts[0])
+        self.assertNotIn(A, alerts[0])
+        self.assertNotIn(text, alerts[0])
+        self.output.assert_any_call(
+            "https://mail.google.com/mail/u/?authuser=sales%40example.test#search/rfc822msgid%3Areply%40example.test"
+        )
+
+    def test_partial_offer_service_distinct_replies(self):
+        init(self.root)
+        self.args.service = True
+        self.session()
+        self.messages[1] = letter(A, "order", "ВВГнг 3×2,5 — 150 м")
+        self.session(items=snapshot("excel", self.root))
+        parent = self.smtp.send_message.call_args.args[0]["Message-ID"]
+        self.messages[2] = letter(A, "first", "Подтверждаю заказ", parent)
+        self.session()
+        self.messages[3] = letter(A, "next", "А когда будет остаток?", parent)
+        self.messages[4] = self.messages[2]
+        self.session()
+        self.assertEqual(self.states(), ["sent", "review", "review", "ignored"])
+        self.smtp.send_message.assert_called_once()
+        log = str(self.output.call_args_list)
+        self.assertIn("частичное предложение по заявке №1", log)
+        self.assertNotIn(A, log)
+        self.assertNotIn("Подтверждаю заказ", log)
 
     def test_downtime(self):
         self.session()
