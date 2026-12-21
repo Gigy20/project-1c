@@ -190,3 +190,46 @@ def clarify(body, key, default, *, on_section_question=None):
         on_section_question(facts)
     question = ", ".join(missing[:-1]) + " и " + missing[-1] if len(missing) > 1 else missing[0]
     return f"Здравствуйте! Правильно понимаю, вам нужен {description}? Чтобы рассчитать стоимость, уточните, пожалуйста, {question}."
+
+
+class PairOrder(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    first: str
+    second: str
+    unit: str
+
+
+class GroupOrder(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    pairs: list[PairOrder]
+
+
+def confirm_groups(groups, key):
+    """Gemini видит только условные буквы, явные количества и единицы."""
+    if len(groups) > 8:
+        return False
+    phrases = []
+    expected = []
+    for kind, (left, right), unit in groups:
+        a, b = left.replace(",", "."), right.replace(",", ".")
+        text = f"по {a} {unit} каждого" if kind == "each" else f"{a} и {b} {unit} соответственно"
+        phrases.append(f"А и Б — {text}")
+        expected.append(PairOrder(first=a, second=b, unit=unit))
+    try:
+        result = structured(
+            "\n".join(phrases),
+            key,
+            GroupOrder,
+            "Разбери каждую строку в том же порядке. Извлеки количества для А и Б строками с точкой, сохрани единицу измерения. При неоднозначности верни пустой список.",
+        )
+    except (
+        OSError,
+        http.client.HTTPException,
+        ValueError,
+        TypeError,
+        KeyError,
+        IndexError,
+        RecursionError,
+    ):
+        return False
+    return result == GroupOrder(pairs=expected)

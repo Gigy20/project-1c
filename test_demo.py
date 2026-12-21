@@ -17,6 +17,7 @@ from gmail_test import Conversation, extract, main, response
 from import_1c import install
 from quotes import MANAGER, manager_contact, quote
 from sources import bitrix, fixture, init, snapshot
+from web_testing import sign_in
 
 ORDER = "Здравствуйте! Нужен кабель ВВГнг 3×2,5 — 150 метров и ВВГнг 3×1,5 — 200 метров."
 
@@ -162,6 +163,7 @@ class Demo(unittest.TestCase):
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         with TestClient(application(self.root, port)) as c:
+            sign_in(c, self.root)
             self.assertEqual(c.get("/api/mail").json(), [])
             payload = dict(body=ORDER, source="excel")
             self.assertEqual(c.post("/api/preview", json=payload).json()["total"], 2150000)

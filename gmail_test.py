@@ -366,7 +366,7 @@ def initial_quote(body, load, state, router_key, book):
     facts = state.facts
     if state.product_question:
         body = fresh_text(body)
-    result = quote(body, load)
+    result = quote(body, load, router_key=router_key)
     state.product_question = result.get("product_question", False)
     lines = result["lines"]
     state.partial_offer = result.get("partial", False)
@@ -388,7 +388,7 @@ def initial_quote(body, load, state, router_key, book):
             body, router_key, result["answer"], on_section_question=state.remember_section_question
         )
     elif router_key and lines:
-        print("Точная позиция найдена локально. Запрос к Gemini не нужен.")
+        print("Цена и доступное количество рассчитаны локально.")
     header = (
         "ТЕСТ · Коммерческое предложение на вымышленных данных. Не является офертой.\n\n"
         if result["lines"]

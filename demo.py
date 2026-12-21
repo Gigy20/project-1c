@@ -14,13 +14,17 @@ from typing import Annotated, Literal
 
 import uvicorn
 from aiosmtpd.controller import Controller
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+import auth
+import manager
 from catalog import Catalog, snapshot, watching
+from excel_map import install_excel
 from quotes import product_key, quote
+from reservations import Book
 from sources import ROOT, init
 
 BUYER = "buyer@example.test"
@@ -29,13 +33,19 @@ Source = Literal["onec", "excel", "bitrix", "export"]
 HOST = "127.0.0.1"
 
 
-def send(port, sender, to, body, key, source):
+def warehouse(folder, source):
+    return Book(folder, SALES, source, lambda: snapshot(source, folder))
+
+
+def send(port, sender, to, body, key, source, *, parent=None):
     msg = EmailMessage()
     msg["From"] = sender
     msg["To"] = to
     msg["Subject"] = "Заявка" if sender == BUYER else "Re: Заявка"
     msg["Message-ID"] = key if sender == BUYER else make_msgid(domain="example.test")
     msg["X-Demo-Source"] = source
+    if parent:
+        msg["In-Reply-To"] = parent
     if sender == SALES:
         msg["In-Reply-To"] = key
     msg.set_content(body)
@@ -54,7 +64,11 @@ class Mail:
         source = str(msg.get("X-Demo-Source", "onec"))
         if not msg["Message-ID"] or len(key) > 200 or len(body) > 3000 or not body:
             return "550 Invalid request"
-        result = quote(body, lambda: snapshot(source, self.folder))
+        if "In-Reply-To" in msg:
+            return manager.receive_confirmation(self.folder, msg, body)
+        ledger = warehouse(self.folder, source)
+        result = quote(body, ledger.available)
+        ledger.verify_quote()
         with sqlite3.connect(self.db) as db:
             row = db.execute(
                 "INSERT OR IGNORE INTO messages(id,source,body,result,state) VALUES(?,?,?,?,'pending')",
@@ -82,6 +96,7 @@ class Mail:
                     ).fetchone()
                     if row and json.loads(row[0])["answer"] == body:
                         db.execute("UPDATE messages SET state='delivered' WHERE id=?", (key,))
+                        manager.link_reply(db, key, str(msg["Message-ID"]))
                         return "250 OK"
             return "550 Local delivery only"
         except Exception:
@@ -105,7 +120,7 @@ class Letter(BaseModel):
 
 def page_data(source, folder, offset, limit, name):
     try:
-        stock = snapshot(source, folder)
+        stock = warehouse(folder, source).available()
         if isinstance(stock, Catalog):
             page = stock.page(offset, limit)
             size = stock.size
@@ -120,6 +135,37 @@ def page_data(source, folder, offset, limit, name):
         return dict(size=size, items=page, requested=requested, file_time=file_time)
     except Exception as exc:
         raise HTTPException(422, "Проверьте данные и дату обновления склада") from exc
+
+
+class SimulatedConfirmation(BaseModel):
+    message: str = Field(max_length=200)
+
+
+def install_simulation(app, folder, port):
+    @app.post("/api/simulate-confirmation")
+    def simulate(body: SimulatedConfirmation, request: Request):
+        if request.state.user["role"] != "admin":
+            raise HTTPException(403, "Нужна роль администратора")
+        with sqlite3.connect(folder / "demo.db") as db:
+            row = db.execute(
+                "SELECT source FROM messages WHERE state='delivered' AND id=?", (body.message,)
+            ).fetchone()
+            reply = manager.reply_id(db, body.message)
+        if not row or not reply:
+            raise HTTPException(404, "Не найдено тестовое предложение")
+        try:
+            send(
+                port,
+                BUYER,
+                SALES,
+                "Подтверждаю заказ",
+                make_msgid(domain="example.test"),
+                row[0],
+                parent=reply,
+            )
+        except (OSError, smtplib.SMTPException) as exc:
+            raise HTTPException(409, "Заказ уже подтверждён или недоступен") from exc
+        return {"ok": True}
 
 
 def application(folder=ROOT, port=1025):
@@ -137,6 +183,10 @@ def application(folder=ROOT, port=1025):
             server.stop()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    auth.install_auth(app, folder)
+    manager.install_manager(app, folder)
+    install_excel(app, folder)
+    install_simulation(app, folder, port)
     app.add_middleware(
         TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"]
     )
@@ -173,7 +223,7 @@ def application(folder=ROOT, port=1025):
     @app.post("/api/preview")
     def preview(letter: Letter):
         try:
-            return quote(letter.body, lambda: snapshot(letter.source, folder))
+            return quote(letter.body, warehouse(folder, letter.source).available)
         except Exception as exc:
             raise HTTPException(422, "Проверьте данные и дату обновления склада") from exc
 

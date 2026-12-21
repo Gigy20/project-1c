@@ -1,0 +1,1096 @@
+<!doctype html>
+<html lang="ru">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" href="data:," />
+  <title>Метраж · Кабинет менеджера</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    body {
+      margin: 0;
+      color: #192637;
+      background: #f4f5f7;
+      font:
+        14px/1.5 "Segoe UI",
+        Arial,
+        sans-serif;
+    }
+    header {
+      background: #122236;
+      color: white;
+    }
+    nav,
+    main {
+      max-width: 1190px;
+      padding: 0 28px;
+      margin: auto;
+    }
+    nav,
+    .row,
+    .tabs,
+    .tools,
+    .pager {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    nav {
+      min-height: 68px;
+    }
+    .logo {
+      font-size: 23px;
+      font-weight: 750;
+      letter-spacing: -0.7px;
+      margin-right: 25px;
+    }
+    a {
+      color: #175b99;
+      text-decoration: none;
+      font-weight: 600;
+    }
+    nav a,
+    nav button {
+      color: #bdc9d6;
+      background: transparent;
+      padding: 22px 10px 19px;
+      border-bottom: 3px solid transparent;
+      border-radius: 0;
+    }
+    nav a:hover,
+    nav button:hover,
+    nav a[aria-current] {
+      color: white;
+      border-color: #ff8247;
+    }
+    .end {
+      margin-left: auto;
+    }
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 30px;
+      letter-spacing: -0.9px;
+    }
+    h2 {
+      font-size: 19px;
+      letter-spacing: -0.35px;
+    }
+    h3 {
+      font-size: 15px;
+    }
+    small,
+    .muted,
+    label,
+    time {
+      font-size: 13px;
+      color: #596c83;
+    }
+    button,
+    input,
+    textarea,
+    select {
+      font: inherit;
+      color: inherit;
+      padding: 9px 12px;
+      border-radius: 8px;
+      max-width: 100%;
+      border: 1px solid #d5dce5;
+      background: white;
+    }
+    button,
+    select {
+      cursor: pointer;
+      font-weight: 600;
+    }
+    button {
+      border: none;
+      background: #eef1f6;
+    }
+    button:hover {
+      filter: brightness(0.96);
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+    .primary {
+      background: #ff8247;
+      color: #25180b;
+    }
+    .danger {
+      background: #fff1ed;
+      color: #983b20;
+    }
+    input:focus,
+    textarea:focus,
+    select:focus,
+    button:focus-visible,
+    a:focus-visible {
+      outline: 2px solid #337dc8;
+      outline-offset: 2px;
+    }
+    .title {
+      margin: 25px 0 16px;
+    }
+    .tabs {
+      gap: 20px;
+      border-bottom: 1px solid #d5dce5;
+      margin-bottom: 20px;
+    }
+    .tabs button {
+      background: none;
+      border-radius: 0;
+      border-bottom: 3px solid transparent;
+      color: #596c83;
+      padding: 10px 0;
+    }
+    .tabs button[aria-pressed="true"] {
+      border-color: #ff8247;
+      color: #192637;
+    }
+    .tabs small {
+      margin-left: auto;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 340px minmax(0, 1fr);
+      gap: 20px;
+      align-items: start;
+    }
+    .panel,
+    .box {
+      background: white;
+      border: 1px solid #dfe4eb;
+      border-radius: 14px;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .panel {
+      padding: 21px 23px;
+      margin-bottom: 14px;
+    }
+    .box {
+      overflow: hidden;
+    }
+    .tools {
+      padding: 16px;
+      gap: 9px;
+    }
+    .tools select {
+      flex: 1;
+      min-width: 0;
+      font-size: 13px;
+      padding: 8px;
+    }
+    input[type="search"],
+    textarea {
+      width: 100%;
+    }
+    input[type="checkbox"] {
+      accent-color: #172e47;
+      vertical-align: middle;
+    }
+    .entry,
+    .history {
+      display: block;
+      width: 100%;
+      background: white;
+      border-radius: 0;
+      text-align: left;
+      border-top: 1px solid #e6e9ef;
+      padding: 14px 16px;
+      font-weight: 400;
+      overflow-wrap: anywhere;
+    }
+    .entry[aria-current="true"] {
+      background: #fff6ee;
+      box-shadow: inset 4px 0 #ff8247;
+    }
+    .entry .row,
+    .history .row {
+      gap: 8px;
+    }
+    .excerpt {
+      margin: 7px 0;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      font-weight: 600;
+    }
+    .tag {
+      border-radius: 6px;
+      background: #e8f1ff;
+      color: #184d88;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 3px 8px;
+    }
+    .working {
+      background: #fff1d9;
+      color: #894811;
+    }
+    .waiting {
+      background: #f1edfc;
+      color: #664491;
+    }
+    .closed {
+      background: #e8f4ed;
+      color: #216243;
+    }
+    .pager {
+      padding: 14px 16px;
+      border-top: 1px solid #e6e9ef;
+    }
+    .pager button {
+      padding: 5px 11px;
+    }
+    .pager small {
+      flex: 1;
+    }
+    .pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .letter {
+      background: #f5f7fa;
+      border-radius: 9px;
+      padding: 15px;
+      margin: 17px 0;
+    }
+    .positive {
+      color: #14714e;
+      font-weight: 600;
+    }
+    .table {
+      overflow: auto;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-variant-numeric: tabular-nums;
+    }
+    th,
+    td {
+      text-align: right;
+      border-bottom: 1px solid #e6e9ef;
+      padding: 10px 6px;
+      white-space: nowrap;
+    }
+    th {
+      font-size: 12px;
+      color: #596c83;
+      font-weight: 500;
+    }
+    th:first-child,
+    td:first-child {
+      text-align: left;
+      white-space: normal;
+      min-width: 115px;
+      padding-left: 0;
+    }
+    .total {
+      margin-top: 12px;
+    }
+    .total b {
+      font-size: 19px;
+    }
+    summary {
+      cursor: pointer;
+      font-weight: 600;
+    }
+    details {
+      margin-top: 15px;
+    }
+    details p {
+      margin-top: 9px;
+    }
+    textarea {
+      margin: 12px 0 6px;
+      resize: vertical;
+      min-height: 115px;
+    }
+    .actions {
+      margin-top: 12px;
+    }
+    .empty {
+      padding: 32px 16px;
+      text-align: center;
+      color: #596c83;
+    }
+    .empty h2 {
+      color: #192637;
+      margin-bottom: 7px;
+    }
+    .empty a {
+      display: inline-block;
+      margin-top: 12px;
+    }
+    #notice {
+      position: sticky;
+      top: 10px;
+      z-index: 2;
+      padding: 12px 16px;
+      margin: 10px 0 15px;
+      border-radius: 10px;
+      background: #17324e;
+      color: white;
+      box-shadow: 0 4px 16px #13223822;
+    }
+    #notice.error {
+      background: #8c341d;
+    }
+    #dismiss {
+      padding: 1px 9px;
+      color: white;
+      background: transparent;
+      font-size: 18px;
+    }
+    .history {
+      padding: 11px 0;
+    }
+    #history {
+      margin-top: 8px;
+    }
+    #reserves .panel {
+      border-left: 4px solid #ff8247;
+    }
+    #review {
+      padding: 12px 0 28px;
+      font-size: 13px;
+      color: #596c83;
+    }
+    #back {
+      display: none;
+    }
+    @media (min-width: 851px) {
+      #listbox {
+        position: sticky;
+        top: 14px;
+        display: flex;
+        flex-direction: column;
+        max-height: calc(100vh - 28px);
+      }
+      #list {
+        overflow: auto;
+        min-height: 130px;
+      }
+    }
+    @media (max-width: 850px) {
+      nav,
+      main {
+        padding: 0 15px;
+      }
+      nav {
+        gap: 7px;
+      }
+      nav a,
+      nav button {
+        padding: 14px 5px 11px;
+      }
+      .logo {
+        margin-right: 7px;
+      }
+      h1 {
+        font-size: 24px;
+      }
+      .grid {
+        display: block;
+      }
+      .grid.open #listbox,
+      .grid:not(.open) #detail {
+        display: none;
+      }
+      #back {
+        display: block;
+        margin-bottom: 12px;
+      }
+      .panel {
+        padding: 16px;
+      }
+      .tabs small {
+        display: none;
+      }
+      .title {
+        margin: 17px 0 8px;
+      }
+      .tabs {
+        margin-bottom: 13px;
+      }
+    }
+    @media (max-width: 580px) {
+      nav {
+        min-height: 0;
+        padding-top: 8px;
+      }
+      .logo {
+        font-size: 21px;
+      }
+      nav a {
+        order: 1;
+        font-size: 13px;
+      }
+      nav .logo {
+        width: 70%;
+      }
+      nav button {
+        padding: 4px 6px;
+        margin-left: auto;
+      }
+      .title button {
+        font-size: 13px;
+        padding: 7px;
+      }
+      #username {
+        display: none;
+      }
+      .actions {
+        gap: 8px;
+      }
+      .actions .end {
+        margin-left: 0;
+      }
+      h1 {
+        font-size: 21px;
+      }
+      .tabs {
+        gap: 15px;
+      }
+      th,
+      td {
+        font-size: 12px;
+      }
+      #updated {
+        display: none;
+      }
+    }
+  </style>
+  <header>
+    <nav>
+      <span class="logo">Метраж</span>
+      <a href="/">Заявка</a><a href="/manager" aria-current="page">Кабинет</a>
+      <a id="excel" href="/excel" hidden>Настройка Excel</a>
+      <span class="end" id="username"></span><button id="logout">Выйти</button>
+    </nav>
+  </header>
+  <main>
+    <div class="row title">
+      <h1>Кабинет менеджера</h1>
+      <small class="end" id="updated"></small><button id="refresh">Обновить</button>
+    </div>
+    <div class="tabs">
+      <button id="inbox" aria-pressed="true">Заявки</button>
+      <button id="holds" aria-pressed="false">Учебные резервы</button>
+      <small>Только локальные данные</small>
+    </div>
+    <div class="row" id="notice" role="status" hidden>
+      <span id="feedback"></span
+      ><button class="end" id="dismiss" aria-label="Закрыть сообщение">×</button>
+    </div>
+    <div class="grid" id="workspace">
+      <aside class="box" id="listbox">
+        <div class="tools">
+          <input
+            id="search"
+            type="search"
+            placeholder="Поиск по тексту или номеру"
+            aria-label="Поиск по тексту или номеру заявки"
+            maxlength="120"
+          />
+          <select id="stage" aria-label="Статус заявки"></select>
+          <select id="source" aria-label="Источник склада">
+            <option value="">Все склады</option>
+          </select>
+          <label><input id="confirmed" type="checkbox" /> Только с согласием покупателя</label>
+        </div>
+        <div id="list"></div>
+        <div class="pager">
+          <small id="range"></small><button id="prev" aria-label="Предыдущая страница">←</button
+          ><button id="next" aria-label="Следующая страница">→</button>
+        </div>
+      </aside>
+      <section id="detail">
+        <button id="back">← К списку заявок</button>
+        <div id="card"></div>
+      </section>
+    </div>
+    <section id="reserves" hidden></section>
+    <div id="review"></div>
+  </main>
+  <script>
+    "use strict";
+    const $ = (id) => document.getElementById(id);
+    const stageNames = {
+      new: "Новая",
+      working: "В работе",
+      waiting: "Ждём ответ",
+      closed: "Закрыта",
+    };
+    const sources = {
+      onec: "1С · демо",
+      excel: "Excel",
+      bitrix: "Битрикс24 · демо",
+      export: "1С · JSON",
+    };
+    const states = { held: "Действует", cancelled: "Отменён", issued: "Выдан", expired: "Истёк" };
+    const root = "/api/manager/";
+    const money = (value) =>
+      (value / 100).toLocaleString("ru-RU", { maximumFractionDigits: 2 }) + " ₽";
+    const date = (value) =>
+      new Date(value.replace(" ", "T") + "Z").toLocaleString("ru-RU", {
+        day: "2-digit",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+    const el = (tag, cls, ...children) => {
+      const node = document.createElement(tag);
+      node.className = cls;
+      node.append(...children);
+      return node;
+    };
+    const box = (cls, ...children) => el("div", cls, ...children);
+    const muted = (text) => el("small", "muted", text);
+    const tag = (r) => el("span", "tag " + r.stage, stageNames[r.stage]);
+    const button = (text, action, cls = "") => {
+      const b = el("button", cls, text);
+      b.onclick = action;
+      return b;
+    };
+    const options = (select, items) =>
+      Object.entries(items).forEach(([key, name]) => select.add(new Option(name, key)));
+    const empty = (title, text) => box("empty", el("h2", "", title), text);
+    let current = null,
+      offset = 0,
+      limit = 15,
+      ticket = 0,
+      busy = false,
+      timer,
+      searchTimer;
+    function notify(text, error = false) {
+      clearTimeout(timer);
+      $("feedback").textContent = text;
+      $("notice").classList.toggle("error", error);
+      $("notice").hidden = false;
+      if (!error) timer = setTimeout(() => ($("notice").hidden = true), 4200);
+    }
+    $("dismiss").onclick = () => ($("notice").hidden = true);
+    async function api(url, data) {
+      const response = await fetch(
+        url,
+        data
+          ? {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "X-Metrazh": "1" },
+              body: JSON.stringify(data),
+            }
+          : {},
+      );
+      if (response.status === 401) {
+        location.replace("/login");
+        throw Error("Войдите в систему.");
+      }
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        throw Error(
+          typeof payload.detail === "string"
+            ? payload.detail
+            : "Не удалось выполнить действие. Проверьте данные и повторите.",
+        );
+      }
+      return response.json();
+    }
+    function changed() {
+      return (
+        current &&
+        ($("draft").value !== current.draft ||
+          $("status").value !== current.stage ||
+          $("deadline")?.value)
+      );
+    }
+    function mayLeave() {
+      return (
+        !busy && (!changed() || confirm("Есть несохранённые изменения. Продолжить без сохранения?"))
+      );
+    }
+    window.onbeforeunload = (e) => {
+      if (changed()) {
+        e.preventDefault();
+        e.returnValue = true;
+      }
+    };
+    function renderList(data) {
+      const all = Object.values(data.counts).reduce((a, b) => a + b, 0);
+      const total = $("stage").value ? data.counts[$("stage").value] || 0 : all;
+      for (const o of $("stage").options) {
+        o.text =
+          (stageNames[o.value] || "Все") + " · " + (o.value ? data.counts[o.value] || 0 : all);
+      }
+      limit = data.limit;
+      $("range").textContent = total
+        ? offset + 1 + "–" + (offset + data.items.length) + " из " + total
+        : "0 заявок";
+      $("prev").disabled = !offset;
+      $("next").disabled = offset + limit >= total;
+      $("list").replaceChildren();
+      for (const r of data.items) {
+        const b = button("", () => selectRequest(r.number), "entry");
+        b.dataset.number = r.number;
+        b.setAttribute("aria-current", String(current?.number === r.number));
+        b.append(
+          box("row", el("strong", "", "№ " + r.number), tag(r), el("time", "end", date(r.created))),
+          box("excerpt", r.body),
+          box(
+            "row",
+            muted(sources[r.source]),
+            el("strong", "end", r.total ? money(r.total) : r.status),
+          ),
+        );
+        if (r.confirmed) b.append(box("positive", "Покупатель подтвердил заказ"));
+        else if (r.delivery !== "delivered") b.append(muted("Доставка не подтверждена"));
+        else if (r.total && r.status !== "Расчёт готов") b.append(muted(r.status));
+        $("list").append(b);
+      }
+      if (!data.items.length) {
+        const filtered =
+          $("search").value || $("source").value || $("stage").value || $("confirmed").checked;
+        const note = empty(
+          filtered ? "Ничего не найдено" : "Заявок пока нет",
+          filtered ? "Проверьте условия поиска." : "Отправьте первую учебную заявку.",
+        );
+        if (filtered) note.append(box("actions", button("Сбросить фильтры", resetFilters)));
+        else {
+          const link = el("a", "", "Создать заявку →");
+          link.href = "/";
+          note.append(link);
+        }
+        $("list").append(note);
+      }
+    }
+    function quotePanel(r) {
+      const panel = box(
+        "panel",
+        box(
+          "row",
+          el("h2", "", "Заявка № " + r.number),
+          tag(r),
+          el("time", "end", date(r.created)),
+        ),
+        muted(
+          r.buyer +
+            " · " +
+            sources[r.source] +
+            " · " +
+            (r.delivery === "delivered" ? "Ответ доставлен локально" : "Доставка не подтверждена"),
+        ),
+        box("letter pre", r.body),
+        el("h3", "", r.status),
+      );
+      if (r.result.lines.length) {
+        const table = el(
+          "table",
+          "",
+          el(
+            "tr",
+            "",
+            ...["Товар", "Заказ", "Доступно", "Цена", "Сумма"].map((x) => el("th", "", x)),
+          ),
+        );
+        for (const item of r.result.lines) {
+          const amount = (n) => n.toLocaleString("ru-RU") + " " + (item.unit || "м");
+          const product = el("td", "", item.name);
+          if (item.single) product.append(box("muted", "Одним куском"));
+          table.append(
+            el(
+              "tr",
+              "",
+              product,
+              ...[amount(item.want), amount(item.qty), money(item.price), money(item.cost)].map(
+                (x) => el("td", "", x),
+              ),
+            ),
+          );
+        }
+        panel.append(
+          box("table", table),
+          box("row total", muted("На момент расчёта"), el("b", "end", "Итого " + money(r.total))),
+        );
+      }
+      panel.append(
+        el("details", "", el("summary", "", "Исходный ответ"), el("p", "pre", r.result.answer)),
+      );
+      return panel;
+    }
+    function reservationPanel(r) {
+      const panel = box("panel", el("h2", "", "Учебный резерв"));
+      const hold = r.reservation;
+      if (hold) {
+        panel.append(
+          box(
+            "row actions",
+            el("strong", "", states[hold.state]),
+            el("code", "", hold.code),
+            muted("Срок до " + hold.deadline),
+          ),
+        );
+        if (hold.state === "held") panel.append(finishButtons({ ...hold, source: r.source }));
+      } else if (!r.eligible) {
+        panel.append(
+          muted("Нужен новый расчёт на полный объём и ответ покупателя в той же переписке."),
+        );
+      } else if (!r.confirmed) {
+        panel.append(muted("Ожидается явное подтверждение заказа покупателем в ответ на расчёт."));
+      } else if (r.stage === "closed") {
+        panel.append(
+          muted("Покупатель подтвердил заказ. Для одобрения откройте заявку и сохраните статус."),
+        );
+      } else {
+        panel.append(
+          box(
+            "positive",
+            "Покупатель подтвердил заказ" + (r.requested ? " до " + r.requested : "."),
+          ),
+        );
+        const row = box("row actions");
+        if (!r.requested) {
+          const input = el("input", "");
+          input.id = "deadline";
+          input.placeholder = "ДД.ММ.ГГГГ ЧЧ:ММ";
+          input.maxLength = 16;
+          row.append(el("label", "", "Срок по времени поставщика ", input));
+        }
+        row.append(button("Одобрить резерв", () => approve(r), "primary"));
+        panel.append(row);
+      }
+      return panel;
+    }
+    function draftPanel(r) {
+      const draft = el("textarea", "");
+      draft.id = "draft";
+      draft.rows = 7;
+      draft.maxLength = 30000;
+      draft.value = r.draft;
+      draft.setAttribute("aria-label", "Черновик ответа");
+      const status = el("select", "");
+      status.id = "status";
+      options(status, stageNames);
+      status.value = r.stage;
+      status.setAttribute("aria-label", "Статус заявки");
+      const mark = muted("");
+      draft.oninput = status.onchange = () =>
+        (mark.textContent = changed() ? "Есть изменения" : "");
+      return box(
+        "panel",
+        box("row", el("h2", "", "Черновик ответа"), mark),
+        muted("Видно сотрудникам. Сохранение не отправляет письмо покупателю."),
+        draft,
+        box(
+          "row actions",
+          el("label", "", "Статус ", status),
+          button(
+            "Вернуть расчёт",
+            () => {
+              if (confirm("Заменить черновик исходным ответом?")) {
+                draft.value = r.result.answer;
+                draft.oninput();
+              }
+            },
+            "end",
+          ),
+          button("Сохранить", () => save(r), "primary"),
+        ),
+      );
+    }
+    function renderCard(r) {
+      current = r;
+      const card = $("card");
+      for (const b of $("list").children)
+        b.setAttribute("aria-current", String(+b.dataset.number === r?.number));
+      if (!r) {
+        card.replaceChildren(
+          box(
+            "panel",
+            empty(
+              "Карточка заявки",
+              "Выберите заявку слева, чтобы увидеть расчёт и подготовить ответ.",
+            ),
+          ),
+        );
+        return;
+      }
+      const history = el("details", "panel", el("summary", "", "История покупателя · " + r.buyer));
+      const lines = box("");
+      lines.id = "history";
+      for (const prev of r.history) {
+        const b = button("", () => selectRequest(prev.number), "history");
+        b.append(
+          box(
+            "row",
+            el("strong", "", "№ " + prev.number),
+            tag(prev),
+            muted(date(prev.created)),
+            el("strong", "end", money(prev.total)),
+          ),
+          box("excerpt", prev.body),
+        );
+        lines.append(b);
+      }
+      history.append(
+        lines,
+        muted(
+          r.history.length
+            ? "До пяти последних других заявок. Весь архив доступен в списке."
+            : "Других заявок пока нет.",
+        ),
+      );
+      card.replaceChildren(quotePanel(r), reservationPanel(r), draftPanel(r), history);
+    }
+    async function selectRequest(number) {
+      if (!mayLeave()) return;
+      const id = ++ticket;
+      try {
+        const result = await api(root + "requests/" + number);
+        if (id !== ticket) return;
+        renderCard(result);
+        $("workspace").classList.add("open");
+        scrollTo(0, 0);
+      } catch (e) {
+        notify(e.message, true);
+      }
+    }
+    function resetFilters() {
+      for (const id of ["search", "stage", "source"]) $(id).value = "";
+      $("confirmed").checked = false;
+      filter();
+    }
+    function filter() {
+      offset = 0;
+      $("list").scrollTop = 0;
+      refresh("filter");
+    }
+    async function refresh(mode = "auto") {
+      if (busy) return;
+      const id = ++ticket;
+      try {
+        const q = new URLSearchParams({
+          q: $("search").value,
+          offset,
+          confirmed: $("confirmed").checked,
+        });
+        for (const key of ["stage", "source"]) if ($(key).value) q.set(key, $(key).value);
+        if (!$("reserves").hidden) {
+          const items = await api(root + "reserves");
+          if (id !== ticket) return;
+          renderReserves(items);
+        } else {
+          const data = await api(root + "requests?" + q);
+          if (id !== ticket) return;
+          if (!data.items.length && offset) {
+            offset = 0;
+            return refresh(mode);
+          }
+          renderList(data);
+          const number =
+            (mode === "filter" && !changed() ? null : current?.number) ?? data.items[0]?.number;
+          const result = number ? await api(root + "requests/" + number) : null;
+          if (id !== ticket) return;
+          if (
+            mode === "manual" ||
+            (!changed() &&
+              (!current ||
+                !result ||
+                result.version !== current.version ||
+                result.reservation?.state !== current.reservation?.state))
+          ) {
+            renderCard(result);
+          } else if (current && result?.version !== current.version && changed()) {
+            notify("Заявка изменилась. Скопируйте черновик и обновите данные.", true);
+          }
+        }
+        $("updated").textContent =
+          "Обновлено в " +
+          new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+        const stats = await api(root + "review");
+        if (id !== ticket) return;
+        $("review").textContent =
+          stats.read || stats.unavailable
+            ? "Локальные журналы Gmail · " +
+              (stats.read
+                ? "На проверке: " +
+                  stats.review +
+                  " · Отправка не подтверждена: " +
+                  stats.sending +
+                  ". "
+                : "") +
+              (stats.unavailable ? "Недоступно журналов: " + stats.unavailable + ". " : "") +
+              "Проверяйте письма в почтовой программе."
+            : "";
+      } catch (e) {
+        if (id === ticket) notify(e.message, true);
+      }
+    }
+    async function write(path, data, message) {
+      if (busy) return;
+      busy = true;
+      ++ticket;
+      $("workspace").inert = $("reserves").inert = true;
+      try {
+        const result = await api(root + path, data);
+        if (result.number) renderCard(result);
+        notify(message || result.message);
+      } catch (e) {
+        notify(e.message, true);
+        return;
+      } finally {
+        busy = false;
+        $("workspace").inert = $("reserves").inert = false;
+      }
+      refresh();
+    }
+    function save(r) {
+      write(
+        "requests/" + r.number,
+        { draft: $("draft").value, stage: $("status").value, version: r.version },
+        "Статус и черновик сохранены.",
+      );
+    }
+    function approve(r) {
+      if ($("draft").value !== r.draft || $("status").value !== r.stage)
+        return notify("Сначала сохраните черновик и статус.", true);
+      const deadline = $("deadline")?.value.trim() || null;
+      if (!r.requested && !deadline) return notify("Укажите срок резерва.", true);
+      if (
+        confirm(
+          "Подтвердить учебный резерв по заявке № " +
+            r.number +
+            " на " +
+            money(r.total) +
+            " до " +
+            (r.requested || deadline) +
+            "?",
+        )
+      ) {
+        write(
+          "requests/" + r.number + "/reserve",
+          { deadline, confirm: true, version: r.version },
+          "Учебный резерв оформлен.",
+        );
+      }
+    }
+    function finishButtons(r) {
+      function finish(action) {
+        if (changed()) return notify("Сначала сохраните изменения в заявке.", true);
+        const question =
+          action === "issued"
+            ? "Товар уже получен? Отметить выдачу по резерву "
+            : "Отменить резерв и освободить товар по коду ";
+        if (confirm(question + r.code + "?"))
+          write("reserves", { action, code: r.code, source: r.source, confirm: true });
+      }
+      return box(
+        "row actions",
+        button("Отметить выдачу", () => finish("issued")),
+        button("Отменить резерв", () => finish("cancelled"), "danger"),
+      );
+    }
+    function renderReserves(items) {
+      const panel = $("reserves");
+      panel.replaceChildren();
+      if (!items.length)
+        panel.append(
+          box(
+            "panel",
+            empty(
+              "Активных резервов нет",
+              "После подтверждения покупателя откройте заявку и одобрите учебный резерв.",
+            ),
+          ),
+        );
+      for (const r of items) {
+        panel.append(
+          box(
+            "panel",
+            box(
+              "row",
+              el("h2", "", "Резерв " + r.code),
+              muted(sources[r.source]),
+              el("strong", "end", "До " + r.deadline),
+            ),
+            box(
+              "letter pre",
+              r.lines
+                .map(([name, qty, unit]) => name + " — " + qty.toLocaleString("ru-RU") + " " + unit)
+                .join("\n"),
+            ),
+            finishButtons(r),
+          ),
+        );
+      }
+    }
+    function tab(holds) {
+      if (!mayLeave()) return;
+      if (changed()) renderCard(current);
+      $("inbox").setAttribute("aria-pressed", String(!holds));
+      $("holds").setAttribute("aria-pressed", String(holds));
+      $("workspace").hidden = holds;
+      $("reserves").hidden = !holds;
+      refresh();
+    }
+    $("logout").onclick = async () => {
+      if (mayLeave())
+        try {
+          await api("/api/logout", {});
+          current = null;
+          location.replace("/login");
+        } catch (e) {
+          notify(e.message, true);
+        }
+    };
+    $("inbox").onclick = () => tab(false);
+    $("holds").onclick = () => tab(true);
+    $("back").onclick = () => {
+      $("workspace").classList.remove("open");
+      scrollTo(0, 0);
+    };
+    $("refresh").onclick = () => {
+      if (mayLeave()) refresh("manual");
+    };
+    $("search").oninput = () => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(filter, 280);
+    };
+    $("stage").onchange = $("source").onchange = $("confirmed").onchange = filter;
+    $("prev").onclick = () => {
+      offset -= limit;
+      $("list").scrollTop = 0;
+      refresh("filter");
+    };
+    $("next").onclick = () => {
+      offset += limit;
+      $("list").scrollTop = 0;
+      refresh("filter");
+    };
+    options($("source"), sources);
+    options($("stage"), { "": "Все", ...stageNames });
+    api("/api/session")
+      .then((user) => {
+        $("username").textContent = user.username;
+        $("excel").hidden = user.role !== "admin";
+        refresh();
+        setInterval(() => {
+          if (!document.hidden && !busy) refresh();
+        }, 25000);
+      })
+      .catch((e) => notify(e.message, true));
+  </script>
+</html>
