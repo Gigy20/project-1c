@@ -77,12 +77,20 @@ def diagnose(tg):
     return checked
 
 
+def database_code(exc):
+    if isinstance(exc, sqlite3.Error):
+        return getattr(exc, "sqlite_errorname", "SQLite")
+    if getattr(exc, "winerror", None) is not None:
+        return f"WinError {exc.winerror}"
+    return f"OS {exc.errno}"
+
+
 def saved_chat(bot_id, directory, monitor_dir):
     for folder in dict.fromkeys((directory, monitor_dir)):
         path = folder / "monitor.db"
-        if not path.is_file():
-            continue
         try:
+            if not path.is_file():
+                continue
             with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
                 db.execute("PRAGMA trusted_schema=OFF")
                 if not db.execute(
@@ -92,12 +100,25 @@ def saved_chat(bot_id, directory, monitor_dir):
                 row = db.execute("SELECT chat FROM owner WHERE bot=?", (bot_id,)).fetchone()
             if row:
                 return row[0]
-        except (sqlite3.Error, OSError):
+        except (sqlite3.Error, OSError) as exc:
             location = "проект" if folder == directory else "домашняя папка"
-            raise TelegramError(
-                f"[Telegram · monitor.db, {location}] Не удалось прочитать привязку. Проверьте доступ к файлу."
-            ) from None
+            print(
+                f"[Telegram · monitor.db · чтение · {location}] {database_code(exc)}. Проверяю другие способы привязки."
+            )
     return None
+
+
+def remember_chat(directory, bot_id, chat):
+    try:
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with closing(sqlite3.connect(directory / "monitor.db", timeout=2)) as db, db:
+            db.execute("PRAGMA trusted_schema=OFF")
+            db.execute("CREATE TABLE IF NOT EXISTS owner(bot INTEGER PRIMARY KEY,chat INTEGER)")
+            db.execute("INSERT INTO owner VALUES(?,?)", (bot_id, chat))
+    except (sqlite3.Error, OSError) as exc:
+        print(
+            f"[Telegram · monitor.db · запись] {database_code(exc)}. Чат подтверждён только до закрытия программы. Старая привязка не заменена."
+        )
 
 
 def owner(tg, directory, monitor_dir):
@@ -126,10 +147,7 @@ def owner(tg, directory, monitor_dir):
             "[Telegram · getChat] Не удалось подтвердить личный чат. Уведомления отключены."
         )
     if new:
-        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with closing(sqlite3.connect(directory / "monitor.db")) as db, db:
-            db.execute("CREATE TABLE IF NOT EXISTS owner(bot INTEGER PRIMARY KEY,chat INTEGER)")
-            db.execute("INSERT INTO owner VALUES(?,?)", (bot["id"], chat))
+        remember_chat(directory, bot["id"], chat)
     return chat
 
 
@@ -206,8 +224,8 @@ def connect_bot(status):
         notify = notifier(tg, owner(tg, DATA, Path.home() / "data"))
     except TelegramError as exc:
         print(str(exc))
-    except (sqlite3.Error, OSError):
-        print("[Telegram · monitor.db] Ошибка сохранения привязки. Проверьте доступ к папке data.")
+    except (sqlite3.Error, OSError) as exc:
+        print(f"[Telegram · привязка] Системная ошибка {database_code(exc)}.")
     except (TypeError, KeyError, ValueError, AttributeError):
         print("[Telegram · привязка] Неожиданные данные бота или чата.")
     else:

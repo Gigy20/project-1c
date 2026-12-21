@@ -197,3 +197,41 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(
             [c.args[0] for c in tg.call_args_list], ["getMe", "getChat", "sendMessage"]
         )
+
+    def test_denied_home_lookup_falls_back_to_private_pairing(self):
+        tg = Mock(
+            side_effect=[{"id": 123, "username": "cable_bot"}, {"type": "private", "id": 456}]
+        )
+        with (
+            patch.object(Path, "is_file", side_effect=[False, PermissionError(13, "secret")]),
+            patch("services.pair", return_value=456) as pair,
+            patch("builtins.print") as out,
+        ):
+            self.assertEqual(services.owner(tg, self.directory, self.directory / "home"), 456)
+        pair.assert_called_once()
+        self.assertIn("чтение", str(out.call_args_list))
+        self.assertNotIn("secret", str(out.call_args_list))
+        self.assertEqual(services.saved_chat(123, self.directory, self.directory), 456)
+
+    def test_verified_chat_survives_write_error(self):
+        tg = Mock(
+            side_effect=[{"id": 123, "username": "cable_bot"}, {"type": "private", "id": 456}]
+        )
+        with (
+            patch("services.pair", return_value=456),
+            patch("builtins.print") as out,
+            patch("services.sqlite3.connect", side_effect=sqlite3.OperationalError("secret")),
+        ):
+            self.assertEqual(services.owner(tg, self.directory, self.directory), 456)
+        self.assertIn("только до закрытия", str(out.call_args_list))
+        self.assertNotIn("secret", str(out.call_args_list))
+
+    def test_broken_db_not_replaced(self):
+        path = self.directory / "monitor.db"
+        path.write_bytes(b"broken database")
+        tg = Mock(
+            side_effect=[{"id": 123, "username": "cable_bot"}, {"type": "private", "id": 456}]
+        )
+        with patch("services.pair", return_value=456), patch("builtins.print"):
+            self.assertEqual(services.owner(tg, self.directory, self.directory), 456)
+        self.assertEqual(path.read_bytes(), b"broken database")
