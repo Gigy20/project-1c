@@ -15,3 +15,10 @@ exports/
 
 .ruff_cache/
 .gmail-tools/
+
+# VPS credentials stay outside the working tree.
+*.cred
+credstore.encrypted/
+metrazh-openrouter
+metrazh-gmail-password
+metrazh-supplier

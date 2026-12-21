@@ -3,7 +3,6 @@
 import argparse
 import getpass
 import imaplib
-import os
 import re
 import smtplib
 import socket
@@ -30,6 +29,7 @@ from reservations import Book, Line, StockConflict, manage, staff_approval
 from services import setup
 from sources import ROOT, SnapshotAgeError, init, snapshot
 from spam_review import SpamReview, candidate
+from vps_credentials import CONFIG_ERROR, ServiceKey, credential
 
 
 def address(value):
@@ -422,6 +422,16 @@ def app_password():
     return password
 
 
+def check_config(gemini):
+    _, _, key = service_credentials(gemini)
+    if isinstance(key, ServiceKey):
+        try:
+            key.authorization()
+        except Retry as exc:
+            raise SystemExit(str(exc)) from None
+    print("Настройки проверены. Вход в Gmail и отправка не выполнялись.")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", choices=["onec", "excel", "bitrix", "export"], default="onec")
@@ -439,11 +449,19 @@ def main():
     parser.add_argument(
         "--continuous", action="store_true", help="Продолжать опрос после десяти минут ожидания"
     )
+    mode.add_argument(
+        "--check-config",
+        action="store_true",
+        help="Проверить настройки службы без входа в Gmail и без отправки писем",
+    )
     parser.add_argument("--gemini", action="store_true")
     parser.add_argument("--telegram", action="store_true")
     parser.add_argument("--check-services", action="store_true")
     parser.add_argument("--telegram-only", action="store_true")
     args = parser.parse_args()
+    if args.check_config:
+        check_config(args.gemini)
+        return
     if args.service:
         args.continuous = True
         args.dialog = True
@@ -507,20 +525,11 @@ def preview_notice(notify, args, msg, dialog, account, key):
 
 
 def service_credentials(gemini):
-    folder = os.environ.get("CREDENTIALS_DIRECTORY")
-    if not folder:
-        raise SystemExit("Для службы нужны защищённые учётные данные systemd.")
-
-    def read(name):
-        return (Path(folder) / name).read_text(encoding="utf-8").strip()
-
-    account = address(read("supplier"))
-    password = "".join(read("gmail-password").split())
-    key = read("openrouter") if gemini else ""
-    if not re.fullmatch("[a-zA-Z0-9]{16}", password) or (
-        gemini and not re.fullmatch(r"sk-or-[A-Za-z0-9_-]{20,}", key)
-    ):
-        raise SystemExit("Проверьте учётные данные службы.")
+    account = address(credential("supplier"))
+    password = credential("gmail-password").replace(" ", "")
+    if not re.fullmatch("[a-zA-Z0-9]{16}", password):
+        raise SystemExit(CONFIG_ERROR)
+    key = ServiceKey(credential("openrouter")) if gemini else ""
     return account, password, key
 
 

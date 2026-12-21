@@ -267,6 +267,8 @@ class Recovery(unittest.TestCase):
             (self.root / "supplier").write_text("demo@gmail.com")
             (self.root / "gmail-password").write_text("a" * 16)
             (self.root / "openrouter").write_text("sk-or-" + "x" * 24)
+            for name in ("supplier", "gmail-password", "openrouter"):
+                (self.root / name).chmod(0o400)
             with (
                 patch("sys.argv", ["gmail_test.py", "--source", "excel", "--gemini", "--service"]),
                 patch("gmail_test.run_mail") as run,

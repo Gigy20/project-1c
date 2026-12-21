@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 from mail_queue import Journal, Retry
+from vps_credentials import ServiceKey
 
 active_queue: ContextVar[Journal | None] = ContextVar("active_queue", default=None)
 
@@ -112,13 +113,14 @@ def structured(tokens, key, schema, prompt):
     journal = active_queue.get()
     if journal:
         journal.rate("model", 12)
+    authorization = key.authorization() if isinstance(key, ServiceKey) else f"Bearer {key}"
     conn = http.client.HTTPSConnection("openrouter.ai", timeout=20)
     try:
         conn.request(
             "POST",
             "/api/v1/chat/completions",
             json.dumps(payload),
-            {"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+            {"Authorization": authorization, "Content-Type": "application/json"},
         )
         res = conn.getresponse()
         if journal and (res.status in (408, 429) or 500 <= res.status < 600):
