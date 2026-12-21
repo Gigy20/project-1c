@@ -147,7 +147,14 @@ def quote(body, items):
             if qty < want:
                 detail += f" Срок поставки остальных {want - qty} м уточните у менеджера."
         lines.append(
-            dict(name=item.name, want=want, qty=qty, price=item.price, cost=qty * item.price)
+            dict(
+                name=item.name,
+                want=want,
+                qty=qty,
+                price=item.price,
+                cost=qty * item.price,
+                single=single,
+            )
         )
         text.append(f"{item.name} ({want} м) — {detail}")
     total = sum(row["cost"] for row in lines)

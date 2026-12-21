@@ -5,6 +5,7 @@ import getpass
 import imaplib
 import re
 import smtplib
+import sqlite3
 import ssl
 import time
 from dataclasses import dataclass, field
@@ -17,10 +18,11 @@ from urllib.parse import quote as urlquote
 
 from dialogue import Dialogue
 from gemini import clarify
-from options import request_specs
+from options import fresh_text, request_specs
 from quotes import MANAGER, quote
+from reservations import Book, Line, StockConflict, manage, staff_approval
 from services import setup
-from sources import SnapshotAgeError, init, snapshot
+from sources import ROOT, SnapshotAgeError, init, snapshot
 from spam_review import SpamReview
 
 
@@ -157,7 +159,9 @@ class Mailbox:
             or msg["To"] != thread.buyer
         ):
             raise ValueError
-        if thread.dialog.facts and not thread.dialog.closed:
+        if (
+            thread.dialog.facts or thread.dialog.cart.choices or thread.dialog.cart.code
+        ) and not thread.dialog.closed:
             key = str(msg["Message-ID"])
             if key in self.waiting:
                 raise ValueError
@@ -212,7 +216,21 @@ def wait_for_mail(box, account, mailbox=None, notify=None):
     return None
 
 
-def response(account, buyer, subject, key, body, source, router_key="", previous=None, dialog=None):
+def response(
+    account,
+    buyer,
+    subject,
+    key,
+    body,
+    source,
+    router_key="",
+    previous=None,
+    dialog=None,
+    *,
+    book=None,
+    root=None,
+    read_stock=None,
+):
     msg = EmailMessage()
     msg["From"] = account
     msg["To"] = buyer
@@ -222,16 +240,39 @@ def response(account, buyer, subject, key, body, source, router_key="", previous
     msg["References"] = key
     msg["Auto-Submitted"] = "auto-replied"
     state = dialog or Dialogue(previous)
+    if book:
+        text = " ".join(fresh_text(body).lower().replace("ё", "е").split())
+        action = state.cart.process(book, buyer, root, text)
+        if action:
+            print("[Учебный склад] " + action.splitlines()[0])
+            msg.set_content("ТЕСТ · Учебный склад.\n\n" + action)
+            return msg
+    load = book.available if book else read_stock or (lambda: snapshot(source))
     if state.facts is not None:
-        answer = state.follow(body, snapshot(source), router_key)
+        answer = state.follow(body, load(), router_key)
+    elif state.cart.choices:
+        answer = "Для подтверждения ответьте «Подтверждаю заказ». Если нужен другой товар, пришлите новую заявку."
     else:
         state.facts = request_specs(body)
-        answer = state.offer(snapshot(source)) if state.facts and state.facts.section else None
+        answer = state.offer(load()) if state.facts and state.facts.section else None
     if answer:
+        if book and state.history and state.history[-1][0] == "price" and not state.closed:
+            answer += state.cart.instruction()
         msg.set_content("ТЕСТ · Вымышленные данные. Не является офертой.\n\n" + answer)
         return msg
+    msg.set_content(initial_quote(body, load, state, router_key, book))
+    return msg
+
+
+def initial_quote(body, load, state, router_key, book):
     facts = state.facts
-    result = quote(body, lambda: snapshot(source))
+    result = quote(body, load)
+    lines = result["lines"]
+    if book and lines and all(row["qty"] == row["want"] for row in lines):
+        state.cart.choices = (
+            tuple(Line(row["name"], row["want"], row["price"], row["single"]) for row in lines),
+        )
+        result["answer"] += state.cart.instruction()
     if facts and result["status"] == "К менеджеру":
         material = {"медь": "медный ", "алюминий": "алюминиевый ", "": ""}[facts.material]
         result["answer"] = (
@@ -248,8 +289,7 @@ def response(account, buyer, subject, key, body, source, router_key="", previous
         if result["lines"]
         else "ТЕСТ\n\n"
     )
-    msg.set_content(header + result["answer"])
-    return msg
+    return header + result["answer"]
 
 
 def supplier(path=None):
@@ -291,6 +331,9 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--send-once", action="store_true", help="Разрешить один тестовый ответ")
     mode.add_argument("--dialog", action="store_true", help="Подтверждать каждый ответ в цепочке")
+    mode.add_argument(
+        "--reserves", action="store_true", help="Управлять тестовыми резервами локально"
+    )
     parser.add_argument("--gemini", action="store_true")
     parser.add_argument("--telegram", action="store_true")
     parser.add_argument("--check-services", action="store_true")
@@ -308,7 +351,8 @@ def main():
         )
         setup(telegram=True, gemini=True, probe=True)
         return
-    check_stock(args.source)
+    if not args.reserves:
+        check_stock(args.source)
     try:
         account = supplier()
     except ValueError:
@@ -316,6 +360,9 @@ def main():
             "[Адрес] Укажите только адрес поставщика вида name@gmail.com. Проверьте также .env.supplier, если он есть."
         ) from None
     print(f"Ящик для входящих и ответов: {account}")
+    if args.reserves:
+        manage(Book(ROOT, account, args.source, lambda: snapshot(args.source)))
+        return
     password = app_password()
     router_key, notify = setup(args.telegram, args.gemini)
     try:
@@ -351,8 +398,43 @@ def run_mail(args, account, password, router_key, notify):
         handle_inbox(box, ctx, args, account, password, router_key, notify)
 
 
+def send_decision(dialog, notify, ledger, buyer):
+    answer = (
+        input("Проверьте тестовые адреса. «да» — отправить, Enter — пропустить, «стоп» — выйти. ")
+        .strip()
+        .lower()
+    )
+    if answer == "да":
+        if dialog.cart.code and not ledger.lookup(buyer, dialog.cart.code)[0]:
+            print(
+                "Резерв больше не действует. Письмо не отправлено. Свяжитесь с покупателем вручную."
+            )
+            return "skip"
+        return "send"
+    print("Отправка письма отменена.")
+    if dialog.cart.code:
+        print(
+            f"Проверьте резерв {dialog.cart.code} в Start-Reserves.cmd. Пропуск письма не отменяет резерв."
+        )
+    if notify:
+        notify("Отправка отменена на компьютере.")
+    return "stop" if answer == "стоп" else "skip"
+
+
 def handle_inbox(box, ctx, args, account, password, router_key, notify):
     mailbox = Mailbox(account)
+    ledger = Book(
+        ROOT,
+        account,
+        args.source,
+        lambda: snapshot(args.source),
+        approve=lambda buyer, lines, requested: staff_approval(buyer, lines, requested, notify),
+    )
+    book = ledger if args.dialog else None
+    if book:
+        print(
+            "Учебный резерв требует вашего одобрения. Покупатель может отменить свой резерв. Отправка письма подтверждается отдельно."
+        )
     while True:
         result = wait_for_mail(box, account, mailbox, notify=notify)
         if result is None:
@@ -366,7 +448,19 @@ def handle_inbox(box, ctx, args, account, password, router_key, notify):
         dialog = thread.dialog
         references = thread.references
         print(f"Заявка №{thread.number}. Проверяю письмо.")
-        msg = response(account, buyer, subject, key, body, args.source, router_key, dialog=dialog)
+        msg = response(
+            account,
+            buyer,
+            subject,
+            key,
+            body,
+            args.source,
+            router_key,
+            dialog=dialog,
+            book=book,
+            read_stock=ledger.available,
+            root=references[0] if references else None,
+        )
         preview_notice(notify, args, msg, dialog, account, key)
         references.append(key)
         msg.replace_header("References", " ".join(references[-16:]))
@@ -376,14 +470,11 @@ def handle_inbox(box, ctx, args, account, password, router_key, notify):
         print(
             f"Заявка №{thread.number}. Отправитель — {account}. Получатель — {buyer}\n{msg.get_content()}"
         )
-        confirmation = input(
-            "Проверьте тестовые адреса. «да» — отправить, Enter — пропустить, «стоп» — выйти. "
-        )
-        if confirmation.strip().lower() != "да":
-            print("Отправка отменена.")
-            if notify:
-                notify("Отправка отменена на компьютере.")
-            if args.dialog and confirmation.strip().lower() != "стоп":
+        decision = send_decision(dialog, notify, ledger, buyer)
+        if decision == "stop":
+            return
+        if decision == "skip":
+            if args.dialog:
                 continue
             return
         with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ctx, timeout=20) as smtp:
@@ -408,6 +499,14 @@ if __name__ == "__main__":
         raise SystemExit("Gmail отклонил вход SMTP. Проверьте пароль приложения.") from None
     except SnapshotAgeError as exc:
         raise SystemExit(f"[Склад] {exc}") from None
+    except sqlite3.Error:
+        raise SystemExit(
+            "Ошибка доступа к локальной базе. Проверьте резервы и отправленные письма до повтора."
+        ) from None
+    except StockConflict:
+        raise SystemExit(
+            "Остатки и резервы не согласуются. Проверьте склад и локальные резервы."
+        ) from None
     except (TimeoutError, ConnectionError):
         raise SystemExit(
             "[Сеть] Связь с Gmail прервана. Перед повтором проверьте отправленные."

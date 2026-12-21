@@ -4,6 +4,7 @@ cd /d "%~dp0"
 set "test_args=--source excel --dialog --gemini --telegram"
 if "%~1"=="check" set "test_args=--check-services"
 if "%~1"=="telegram" set "test_args=--telegram-only"
+if "%~1"=="reserves" set "test_args=--source excel --reserves"
 where uv >nul 2>nul
 if errorlevel 1 goto bootstrap
 uv run --locked --no-dev --python 3.12 python gmail_test.py %test_args%

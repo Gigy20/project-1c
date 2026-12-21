@@ -7,6 +7,7 @@ from http.client import HTTPException
 from gemini import Details, Topic, structured
 from options import confirmation_and_text, format_offer, fresh_text, matching, section_reply
 from quotes import manager_contact, money
+from reservations import Cart, Line
 
 FIELDS = {"изоляц": "insulation", "дымов": "smoke", "гиб": "flexibility"}
 LABELS = {"insulation": "изоляция", "smoke": "дымовыделение", "flexibility": "гибкость"}
@@ -72,6 +73,7 @@ class Dialogue:
     closed: bool = False
     needs_confirmation: bool = False
     pending_section: str = ""
+    cart: Cart = field(default_factory=Cart)
 
     def remember_section_question(self, facts):
         # Свободная формулировка прошла сверку полей, но не строгий разбор всей заявки.
@@ -89,6 +91,11 @@ class Dialogue:
             raise ValueError
         rows = matching(self.facts, items)
         self.offered = tuple(item.name for item in rows)
+        metres = self.facts.meters
+        self.cart.choices = tuple(
+            (Line(row.name, metres, row.price),) if row.longest and row.longest >= metres else ()
+            for row in rows
+        )
         self.closed = not self.offered
         self.history.append(("price", ()))
         return format_offer(self.facts, rows)
