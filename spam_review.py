@@ -60,7 +60,7 @@ def notify(db, account, folder, thread, message_id, verified):
         db.execute("CREATE TABLE IF NOT EXISTS reviews(id TEXT PRIMARY KEY, created INTEGER)")
         db.execute("DELETE FROM reviews WHERE created < ?", (now - 172800,))
         if not db.execute("INSERT OR IGNORE INTO reviews VALUES(?,?)", (digest, now)).rowcount:
-            return
+            return False
         label = "Спам" if folder == "spam" else "Входящие"
         note = "Домен прошёл проверку DMARC." if verified else "Отправитель требует проверки."
         url = f"https://mail.google.com/mail/u/?authuser={quote(account, safe='')}#{folder}/{thread:x}"
@@ -69,9 +69,12 @@ def notify(db, account, folder, thread, message_id, verified):
             flush=True,
         )
 
+    return True
+
 
 class SpamReview:
-    def __init__(self, account, verify, path=None):
+    def __init__(self, account, verify, path=None, alert=None):
+        self.alert = alert
         self.account = account
         self.verify = verify
         self.path = path or Path(__file__).parent / "data" / "reviews.db"
@@ -91,9 +94,12 @@ class SpamReview:
         verified = bool(self.verify(msg, self.account))
         db = sqlite3.connect(self.path)
         try:
-            notify(db, self.account, folder, int(tid[1]), int(mid[1]), verified)
+            new = notify(db, self.account, folder, int(tid[1]), int(mid[1]), verified)
         finally:
             db.close()
+        if new and self.alert:
+            self.alert("Есть неподтверждённые заявки. Проверьте предупреждения в окне Gmail-теста.")
+            self.alert = None
 
     def scan(self, box):
         self.folder = self.folder or junk_folder(box)

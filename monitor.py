@@ -20,13 +20,13 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def request(url, token=None, **payload):
+def request(url, token=None, *, timeout_seconds=35, **payload):
     headers = (
         {"Authorization": f"Bearer {token}"} if token else {"Content-Type": "application/json"}
     )
     body = None if token else json.dumps(payload).encode()
     req = Request(url, data=body, headers=headers)
-    with build_opener(NoRedirect()).open(req, timeout=35) as response:
+    with build_opener(NoRedirect()).open(req, timeout=timeout_seconds) as response:
         return json.loads(response.read(4000000), parse_float=Decimal)
 
 
@@ -350,6 +350,16 @@ def run(db, get, tg, low, once):
         offset = listen(tg, chat, get, send, status, offset)
 
 
+def telegram_client(token):
+    def tg(method, **params):
+        result = request(f"https://api.telegram.org/bot{token}/{method}", **params)
+        if result.get("ok") is not True:
+            raise RuntimeError
+        return result["result"]
+
+    return tg
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--once", action="store_true")
@@ -365,11 +375,7 @@ def main():
     if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token) or not key:
         raise ValueError
 
-    def tg(method, **params):
-        result = request(f"https://api.telegram.org/bot{token}/{method}", **params)
-        if result.get("ok") is not True:
-            raise RuntimeError
-        return result["result"]
+    tg = telegram_client(token)
 
     def get(path):
         return request("https://openrouter.ai/api/v1/" + path, token=key)

@@ -15,9 +15,10 @@ from pathlib import Path
 from urllib.parse import quote as urlquote
 
 from dialogue import Dialogue
-from gemini import MODEL, clarify
+from gemini import clarify
 from options import request_specs
-from quotes import quote
+from quotes import MANAGER, quote
+from services import setup
 from sources import SnapshotAgeError, init, snapshot
 from spam_review import SpamReview
 
@@ -102,9 +103,9 @@ def inbox(box):
     return int(box.response("UIDVALIDITY")[1][0])
 
 
-def wait_for_mail(box, account, pending=None):
+def wait_for_mail(box, account, pending=None, notify=None):
     validity = inbox(box)
-    review = SpamReview(account, sender)
+    review = SpamReview(account, sender, alert=notify)
     start = int(box.response("UIDNEXT")[1][0])
     if pending:
         start = 1
@@ -220,7 +221,15 @@ def main():
     mode.add_argument("--send-once", action="store_true", help="Разрешить один тестовый ответ")
     mode.add_argument("--dialog", action="store_true", help="Подтверждать каждый ответ в цепочке")
     parser.add_argument("--gemini", action="store_true")
+    parser.add_argument("--telegram", action="store_true")
+    parser.add_argument("--check-services", action="store_true")
     args = parser.parse_args()
+    if args.check_services:
+        print(
+            "Проверка без Gmail. С ключом OpenRouter будет один платный запрос к Gemini на вымышленных данных."
+        )
+        setup(telegram=True, gemini=True, probe=True)
+        return
     check_stock(args.source)
     try:
         account = supplier()
@@ -230,14 +239,33 @@ def main():
         ) from None
     print(f"Ящик для входящих и ответов: {account}")
     password = app_password()
-    router_key = ""
-    if args.gemini:
+    router_key, notify = setup(args.telegram, args.gemini)
+    try:
+        run_mail(args, account, password, router_key, notify)
+    except Exception:
+        if notify:
+            notify(
+                "Ошибка во время проверки Gmail. Проверьте окно программы и папку «Отправленные» перед повтором."
+            )
+        raise
+
+
+def preview_notice(notify, args, msg, dialog, account, key):
+    if notify:
+        if dialog.closed or MANAGER in msg.get_content():
+            notify("Нужна ручная проверка заявки. Откройте Gmail и окно программы.")
+        elif args.dialog or args.send_once:
+            notify("Подготовлен ответ. Проверьте его и подтвердите отправку на компьютере.")
+        else:
+            notify("Подготовлен текст для просмотра. Отправка отключена.")
+    if dialog.closed or MANAGER in msg.get_content():
+        print("Открыть письмо для ручной проверки в Gmail")
         print(
-            f"OpenRouter · {MODEL}. Только тестовые заявки. Передаются отобранные слова и параметры товара."
+            f"https://mail.google.com/mail/u/?authuser={urlquote(account, safe='')}#search/rfc822msgid%3A{urlquote(key[1:-1], safe='')}"
         )
-        router_key = getpass.getpass("Обычный API-ключ OpenRouter (скрыт, Enter без ИИ): ").strip()
-        if router_key and not re.fullmatch(r"sk-or-[A-Za-z0-9_-]{20,}", router_key):
-            raise SystemExit("Проверьте API-ключ OpenRouter. Ключ управления не используйте.")
+
+
+def run_mail(args, account, password, router_key, notify):
     print("Подключаюсь к Gmail…")
     ctx = ssl.create_default_context()
     pending = None
@@ -246,9 +274,11 @@ def main():
     while True:
         with imaplib.IMAP4_SSL("imap.gmail.com", 993, ssl_context=ctx, timeout=20) as box:
             box.login(account, password)
-            result = wait_for_mail(box, account, pending)
+            result = wait_for_mail(box, account, pending, notify=notify)
         if result is None:
             print("За 10 минут подходящих писем не найдено.")
+            if notify:
+                notify("Ожидание писем завершено. Для новой проверки запустите Start-Gmail.cmd.")
             return
         buyer, subject, key, body = result
         if key in references:
@@ -256,11 +286,7 @@ def main():
             return
         print("Письмо получено. Проверяю заявку.")
         msg = response(account, buyer, subject, key, body, args.source, router_key, dialog=dialog)
-        if dialog.closed:
-            print("Открыть письмо для ручной проверки в Gmail")
-            print(
-                f"https://mail.google.com/mail/u/?authuser={urlquote(account, safe='')}#search/rfc822msgid%3A{urlquote(key[1:-1], safe='')}"
-            )
+        preview_notice(notify, args, msg, dialog, account, key)
         references.append(key)
         msg.replace_header("References", " ".join(references[-16:]))
         if not (args.send_once or args.dialog):
@@ -269,11 +295,15 @@ def main():
         print(f"Получатель — {buyer}\n{msg.get_content()}")
         if input("Если это ваш адрес, введите ДА для отправки одного ответа: ").strip() != "ДА":
             print("Отправка отменена.")
+            if notify:
+                notify("Отправка отменена на компьютере.")
             return
         with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ctx, timeout=20) as smtp:
             smtp.login(account, password)
             smtp.send_message(msg, from_addr=account, to_addrs=[buyer])
         print("Gmail принял тестовый ответ.")
+        if notify:
+            notify("Gmail принял тестовый ответ.")
         if not args.dialog or not dialog.facts or dialog.closed:
             return
         references.append(str(msg["Message-ID"]))

@@ -65,6 +65,19 @@ class SpamTests(unittest.TestCase):
         self.assertIn("BODY.PEEK", self.box.uid.call_args.args[2])
         self.assertIn("after:", self.box.uid.call_args_list[0].args[2])
 
+    def test_private_status_once(self):
+        alert = Mock()
+        review = SpamReview(self.account, sender, self.path, alert=alert)
+        with patch("builtins.print"):
+            review.review(self.msg.as_bytes(), META)
+            review.review(self.msg.as_bytes(), META.replace(b"MSGID 22", b"MSGID 23"))
+            SpamReview(self.account, sender, self.path, alert=alert).review(
+                self.msg.as_bytes(), META
+            )
+        alert.assert_called_once()
+        self.assertNotIn("@", alert.call_args.args[0])
+        self.assertNotIn("метров", alert.call_args.args[0])
+
     def test_spam_never_returned(self):
         self.box.uid.side_effect = [
             ("OK", [b"42"]),
