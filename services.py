@@ -2,11 +2,13 @@
 
 import getpass
 import re
+import socket
 import sqlite3
+import ssl
 from contextlib import closing
 from decimal import Decimal
 from pathlib import Path
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 from gemini import MODEL, extract, product
 from monitor import pair, request, telegram_client
@@ -36,18 +38,73 @@ def check_key(key):
         ) from None
 
 
-def owner(tg, directory, monitor_dir):
-    bot = tg("getMe")
-    chat = None
+class TelegramError(ValueError):
+    """Только безопасные сообщения. В URL Telegram есть токен."""
+
+
+def telegram_hint(method, exc):
+    if isinstance(exc, HTTPError):
+        hints = {
+            400: "Откройте личный чат с ботом и нажмите Start."
+            if method == "getChat"
+            else "Проверьте параметры запроса.",
+            401: "Telegram отклонил авторизацию. Проверьте токен в BotFather.",
+            403: "Проверьте, не заблокирован ли бот в личном чате.",
+            404: "Проверьте токен в BotFather и доступ к Bot API.",
+            409: "Возможно, уже работает monitor.py или настроен webhook. Для привязки остановите второй опрос.",
+            429: "Слишком много запросов. Повторите позже.",
+        }
+        return f"HTTP {exc.code}. " + hints.get(exc.code, "Повторите позже.")
+    reason = exc.reason if isinstance(exc, URLError) else exc
+    if isinstance(reason, socket.gaierror):
+        return "Ошибка DNS. Не удалось определить адрес api.telegram.org."
+    if isinstance(reason, ssl.SSLError):
+        return "Ошибка TLS. Проверьте системное время и сертификаты."
+    if isinstance(reason, TimeoutError):
+        return "Истекло время ожидания api.telegram.org. Проверьте соединение."
+    if isinstance(exc, (URLError, OSError)):
+        return "Нет соединения с api.telegram.org. Проверьте сеть и системный прокси."
+    return "Некорректный ответ Telegram. Повторите проверку позже."
+
+
+def diagnose(tg):
+    def checked(method, **params):
+        try:
+            return tg(method, **params)
+        except Exception as exc:
+            raise TelegramError(f"[Telegram · {method}] " + telegram_hint(method, exc)) from None
+
+    return checked
+
+
+def saved_chat(bot_id, directory, monitor_dir):
     for folder in dict.fromkeys((directory, monitor_dir)):
         path = folder / "monitor.db"
-        if path.is_file():
+        if not path.is_file():
+            continue
+        try:
             with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
                 db.execute("PRAGMA trusted_schema=OFF")
-                row = db.execute("SELECT chat FROM owner WHERE bot=?", (bot["id"],)).fetchone()
+                if not db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='owner'"
+                ).fetchone():
+                    continue
+                row = db.execute("SELECT chat FROM owner WHERE bot=?", (bot_id,)).fetchone()
             if row:
-                chat = row[0]
-                break
+                return row[0]
+        except (sqlite3.Error, OSError):
+            location = "проект" if folder == directory else "домашняя папка"
+            raise TelegramError(
+                f"[Telegram · monitor.db, {location}] Не удалось прочитать привязку. Проверьте доступ к файлу."
+            ) from None
+    return None
+
+
+def owner(tg, directory, monitor_dir):
+    print("[Telegram · getMe] Проверяю токен…", flush=True)
+    bot = tg("getMe")
+    print("[Telegram · getMe] Токен принят. Ищу привязку личного чата.", flush=True)
+    chat = saved_chat(bot["id"], directory, monitor_dir)
     new = chat is None
     if new:
         print(
@@ -55,12 +112,19 @@ def owner(tg, directory, monitor_dir):
         )
         if not re.fullmatch(r"[a-zA-Z0-9_]{3,32}", bot["username"]):
             raise ValueError
-        chat = pair(tg, bot["username"])
+        try:
+            chat = pair(tg, bot["username"])
+        except TimeoutError:
+            raise TelegramError(
+                "[Telegram · привязка] За 5 минут чат не подтверждён. Повторите проверку и нажмите Start по новой ссылке."
+            ) from None
     if type(chat) is not int or chat <= 0:
-        raise ValueError
+        raise TelegramError("[Telegram · monitor.db] Некорректный идентификатор личного чата.")
     checked = tg("getChat", chat_id=chat)
     if checked["type"] != "private" or checked["id"] != chat:
-        raise ValueError
+        raise TelegramError(
+            "[Telegram · getChat] Не удалось подтвердить личный чат. Уведомления отключены."
+        )
     if new:
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         with closing(sqlite3.connect(directory / "monitor.db")) as db, db:
@@ -84,7 +148,9 @@ def notifier(tg, chat):
                     link_preview_options={"is_disabled": True},
                 )
                 return True
-            except Exception:
+            except Exception as exc:
+                if isinstance(exc, TelegramError):
+                    print(str(exc))
                 enabled = False
                 print("Уведомления Telegram недоступны. Следите за окном программы.")
         return False
@@ -119,20 +185,33 @@ def setup(telegram, gemini, probe=False):
         )
         print(result)
         status += "\n" + result
-    if telegram:
-        print("В личный чат бота придут только статусы теста. Используется привязка monitor.py.")
-        token = getpass.getpass("Токен Telegram от BotFather (скрыт, Enter без бота): ").strip()
-        if token:
-            if not re.fullmatch("[0-9]+:[A-Za-z0-9_-]{20,}", token):
-                raise SystemExit("Неверный формат токена Telegram.")
-            try:
-                tg = telegram_client(token)
-                notify = notifier(tg, owner(tg, DATA, Path.home() / "data"))
-            except Exception:
-                raise SystemExit(
-                    "Ошибка Telegram. Проверьте токен, сеть и привязку личного чата."
-                ) from None
-            if notify("Бот подключён. " + status):
-                print("Telegram принял тестовое сообщение.")
-            return key, notify
-    return key, None
+    if not telegram:
+        return key, None
+    notify = connect_bot(status)
+    if not notify and not probe:
+        print("Продолжаю без Telegram. Следите за окном программы.")
+    return key, notify
+
+
+def connect_bot(status):
+    print("В личный чат бота придут только статусы теста. Используется привязка monitor.py.")
+    token = getpass.getpass("Токен Telegram от BotFather (скрыт, Enter без бота): ").strip()
+    if not token:
+        return None
+    if not re.fullmatch("[0-9]+:[A-Za-z0-9_-]{20,}", token):
+        print("[Telegram · ввод] Неверный формат токена. Вставьте только токен BotFather.")
+        return None
+    try:
+        tg = diagnose(telegram_client(token))
+        notify = notifier(tg, owner(tg, DATA, Path.home() / "data"))
+    except TelegramError as exc:
+        print(str(exc))
+    except (sqlite3.Error, OSError):
+        print("[Telegram · monitor.db] Ошибка сохранения привязки. Проверьте доступ к папке data.")
+    except (TypeError, KeyError, ValueError, AttributeError):
+        print("[Telegram · привязка] Неожиданные данные бота или чата.")
+    else:
+        if notify("Бот подключён. " + status):
+            print("Telegram принял тестовое сообщение.")
+            return notify
+    return None

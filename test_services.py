@@ -124,3 +124,76 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(notify.call_count, 2)
         for word in (*result, "private", "Уточните сечение"):
             self.assertNotIn(word, str(notify.call_args_list))
+
+    def test_api_errors_are_distinct_and_redacted(self):
+        import socket
+        import ssl
+        from email.message import Message
+        from urllib.error import HTTPError, URLError
+
+        for method, error, hint in [
+            ("getMe", HTTPError("private", 401, "secret", Message(), None), "401"),
+            ("getChat", HTTPError("private", 400, "secret", Message(), None), "400"),
+            ("getUpdates", HTTPError("private", 409, "secret", Message(), None), "409"),
+            ("getMe", URLError(socket.gaierror("secret")), "DNS"),
+            ("getMe", URLError(ssl.SSLError("secret")), "TLS"),
+            ("getMe", TimeoutError("secret"), "время"),
+            ("sendMessage", HTTPError("private", 403, "secret", Message(), None), "403"),
+        ]:
+            with self.subTest(method=method, hint=hint):
+                with self.assertRaises(services.TelegramError) as exc:
+                    services.diagnose(Mock(side_effect=error))(method)
+                self.assertIn(hint, str(exc.exception))
+                self.assertIn(method, str(exc.exception))
+                self.assertNotIn("secret", str(exc.exception))
+                self.assertNotIn("private", str(exc.exception))
+
+    def test_empty_db_does_not_hide_home_binding(self):
+        (self.directory / "monitor.db").touch()
+        other = self.directory / "home"
+        other.mkdir()
+        with sqlite3.connect(other / "monitor.db") as db:
+            db.execute("CREATE TABLE owner(bot INTEGER PRIMARY KEY,chat INTEGER)")
+            db.execute("INSERT INTO owner VALUES(123,456)")
+        tg = Mock(
+            side_effect=[{"id": 123, "username": "cable_bot"}, {"type": "private", "id": 456}]
+        )
+        self.assertEqual(services.owner(tg, self.directory, other), 456)
+
+    def test_telegram_failure_allows_gmail(self):
+        with (
+            patch("getpass.getpass", return_value="123:" + "y" * 32),
+            patch(
+                "services.telegram_client", return_value=Mock(side_effect=TimeoutError("secret"))
+            ),
+            patch("builtins.print") as out,
+        ):
+            self.assertEqual(services.setup(telegram=True, gemini=False), ("", None))
+            self.assertIn("getMe", str(out.call_args_list))
+            self.assertNotIn("secret", str(out.call_args_list))
+
+    def test_telegram_only_no_other_services(self):
+        from gmail_test import main
+
+        tg = Mock(
+            side_effect=[{"id": 123, "username": "cable_bot"}, {"type": "private", "id": 456}, {}]
+        )
+        with (
+            patch("sys.argv", ["gmail_test.py", "--telegram-only"]),
+            patch("getpass.getpass", return_value="123:" + "y" * 32) as prompt,
+            patch("services.telegram_client", return_value=tg),
+            patch("services.saved_chat", return_value=456),
+            patch("services.check_key") as key,
+            patch("services.extract") as model,
+            patch("gmail_test.check_stock") as stock,
+            patch("imaplib.IMAP4_SSL") as imap,
+            patch("builtins.print") as out,
+        ):
+            main()
+        prompt.assert_called_once()
+        for unused in (stock, key, model, imap):
+            unused.assert_not_called()
+        self.assertIn("Токен принят", str(out.call_args_list))
+        self.assertEqual(
+            [c.args[0] for c in tg.call_args_list], ["getMe", "getChat", "sendMessage"]
+        )

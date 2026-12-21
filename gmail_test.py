@@ -223,7 +223,14 @@ def main():
     parser.add_argument("--gemini", action="store_true")
     parser.add_argument("--telegram", action="store_true")
     parser.add_argument("--check-services", action="store_true")
+    parser.add_argument("--telegram-only", action="store_true")
     args = parser.parse_args()
+    if args.telegram_only:
+        print(
+            "Проверка Telegram без Gmail и OpenRouter. Бот отправит одно тестовое сообщение в привязанный личный чат."
+        )
+        setup(telegram=True, gemini=False, probe=True)
+        return
     if args.check_services:
         print(
             "Проверка без Gmail. С ключом OpenRouter будет один платный запрос к Gemini на вымышленных данных."
