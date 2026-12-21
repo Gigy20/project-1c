@@ -1,4 +1,4 @@
-"""Локальные источники демонстрационного склада. Количество в метрах."""
+"""Локальные источники демонстрационного склада."""
 
 import json
 import sqlite3
@@ -12,8 +12,13 @@ from zipfile import ZipFile
 from openpyxl import Workbook, load_workbook
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from demo_goods import GOODS
+from quantities import Unit, add, quantity
+
 ROOT = Path(__file__).parent / "data"
 HEAD = ["Кабель", "Цена, ₽/м", "Остаток, м", "Резерв, м", "Макс. свободный отрезок, м"]
+PRODUCT_HEAD = ["Товар", "Цена, ₽/ед.", "Остаток", "Резерв", "Макс. свободный отрезок, м"]
+UNIT_HEAD = "Единица"
 TECH = ["Изоляция", "Дымовыделение", "Гибкость"]
 DEMO_SPECS = {
     "Демо А": ("ПВХ", "обычное", "стандартная"),
@@ -37,12 +42,17 @@ SEED = [
 ]
 
 
+DEMO_UNITS = {name: unit for name, _, _, _, unit in GOODS}
+SEED.extend((n, p, a, r, None) for n, p, a, r, _ in GOODS)
+
+
 class Item(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    name: str = Field(pattern=r"^[А-Яа-яA-Za-z0-9×.,() -]{2,64}$")
+    name: str = Field(pattern=r"^[А-Яа-яЁёA-Za-z0-9×.,() -]{2,64}$")
     price: int = Field(gt=0, le=10**9)
-    amount: int = Field(ge=0, le=10**7)
-    reserved: int = Field(ge=0)
+    unit: Unit = "м"
+    amount: int | float
+    reserved: int | float
     longest: int | None = Field(ge=0)
 
     insulation: Literal["ПВХ", "резина", "полиэтилен"] | None = None
@@ -51,11 +61,15 @@ class Item(BaseModel):
 
     @property
     def free(self):
-        return self.amount - self.reserved
+        return add(self.amount, -self.reserved, self.unit)
 
     @model_validator(mode="after")
     def check(self):
-        if self.free < 0 or (
+        self.amount = quantity(self.amount, self.unit)
+        self.reserved = quantity(self.reserved, self.unit)
+        if self.unit != "м" and self.longest is not None:
+            raise ValueError("Отрезки применимы только к метрам")
+        if self.reserved > self.amount or (
             self.longest is not None
             and (self.longest > self.free or bool(self.longest) != bool(self.free))
         ):
@@ -78,9 +92,11 @@ def init(folder=ROOT):
         db.execute(
             "CREATE TABLE IF NOT EXISTS warehouse(name TEXT PRIMARY KEY,price INTEGER,amount INTEGER,reserved INTEGER,longest INTEGER)"
         )
+        if "unit" not in {row[1] for row in db.execute("PRAGMA table_info(warehouse)")}:
+            db.execute("ALTER TABLE warehouse ADD COLUMN unit TEXT NOT NULL DEFAULT 'м'")
         db.executemany(
-            "INSERT OR IGNORE INTO warehouse VALUES(?,?,?,?,?)",
-            [(n, kopecks(p), a, r, length) for n, p, a, r, length in SEED],
+            "INSERT OR IGNORE INTO warehouse(name,price,amount,reserved,longest,unit) VALUES(?,?,?,?,?,?)",
+            [(n, kopecks(p), a, r, length, DEMO_UNITS.get(n, "м")) for n, p, a, r, length in SEED],
         )
         db.execute(
             "CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, source TEXT, body TEXT, result TEXT, state TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP)"
@@ -88,11 +104,15 @@ def init(folder=ROOT):
     if not (folder / "stock.xlsx").exists():
         book = Workbook()
         sheet = book.worksheets[0]
-        sheet.append(HEAD + TECH)
+        sheet.append(PRODUCT_HEAD + TECH + [UNIT_HEAD])
         for row in SEED:
             manufacturer = row[0].partition(" (")[2].removesuffix(")")
-            sheet.append(row + DEMO_SPECS.get(manufacturer, (None, None, None)))
-        for col in "ABCDEFGH":
+            sheet.append(
+                row
+                + DEMO_SPECS.get(manufacturer, (None, None, None))
+                + (DEMO_UNITS.get(row[0], "м"),)
+            )
+        for col in "ABCDEFGHI":
             sheet.column_dimensions[col].width = 32
         book.save(folder / "stock.xlsx")
 
@@ -113,29 +133,40 @@ def excel(content):
         if len(book.worksheets) != 1:
             raise ValueError
         sheet = book.worksheets[0]
-        if sheet.max_column not in (5, 8) or not 2 <= sheet.max_row <= 101:
+        if sheet.max_column not in (5, 6, 8, 9) or not 2 <= sheet.max_row <= 101:
             raise ValueError
-        rows = sheet.iter_rows(max_row=sheet.max_row, max_col=8, values_only=True)
-        if list(next(rows)) != HEAD + (TECH if sheet.max_column == 8 else [None] * 3):
+        rows = sheet.iter_rows(max_row=sheet.max_row, max_col=sheet.max_column, values_only=True)
+        header = list(next(rows))
+        if header not in (
+            HEAD,
+            HEAD + TECH,
+            PRODUCT_HEAD + [UNIT_HEAD],
+            PRODUCT_HEAD + TECH + [UNIT_HEAD],
+        ):
             raise ValueError
-        return [
-            Item(
-                name=n,
-                price=kopecks(p),
-                amount=a,
-                reserved=r,
-                longest=length,
-                insulation=i,
-                smoke=s,
-                flexibility=f,
-            )
-            for n, p, a, r, length, i, s, f in rows
-        ]
+        return [excel_item(row) for row in rows]
     finally:
         book.close()
 
 
-def bitrix(call, products, store=1, group=1):
+def excel_item(row):
+    name, price, amount, reserved, longest, *other = row
+    unit = other.pop() if len(other) in (1, 4) else "м"
+    insulation, smoke, flexibility = other or (None, None, None)
+    return Item(
+        name=name,
+        price=kopecks(price),
+        amount=amount,
+        reserved=reserved,
+        longest=longest,
+        unit=unit,
+        insulation=insulation,
+        smoke=smoke,
+        flexibility=flexibility,
+    )
+
+
+def bitrix(call, products, store=1, group=1, *, units=None):
     """call(method, params) возвращает объект REST. Один склад и один вид цены."""
 
     def fetch(method, key, fields, filters):
@@ -171,6 +202,7 @@ def bitrix(call, products, store=1, group=1):
         items.append(
             Item(
                 name=name,
+                unit=units[pid] if units is not None else "м",
                 price=kopecks(p["price"]),
                 amount=s["amount"],
                 reserved=s["quantityReserved"],
@@ -224,7 +256,10 @@ def snapshot(source, folder=ROOT):
         with path.open("rb") as stream:
             return (excel if source == "excel" else from_json)(stream.read(512001))
     if source == "bitrix":
-        return bitrix(fixture, {i: r[0] for i, r in enumerate(SEED, 1)})
+        products = {i: r[0] for i, r in enumerate(SEED, 1)}
+        return bitrix(
+            fixture, products, units={i: DEMO_UNITS.get(n, "м") for i, n in products.items()}
+        )
     if source != "onec":
         raise ValueError
     with sqlite3.connect(folder / "demo.db") as db:

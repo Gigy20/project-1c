@@ -1,8 +1,11 @@
 """Строгий разбор поддерживаемых строк. Сомнительную заявку не оцениваем."""
 
 import re
-from collections import Counter
+from decimal import Decimal
 from pathlib import Path
+
+from demo_goods import GOODS
+from quantities import add, amount_text, cost, quantity
 
 
 def normal(s):
@@ -33,41 +36,129 @@ MANAGER = (
 )
 
 
-def parse(body):
-    """Проверяем все строки до обращения к каталогу. Текст письма не задаёт операции."""
-    counts = Counter()
-    single = set()
-    body = re.sub(r"(?<=\d)\s*метр(?:а|ов)?\b", " м", body, flags=re.I)
-    body = re.sub(r"(?<=[.!?])\s+(?=[А-Яа-я])", "\n", body)
-    for line in re.split(r"[;\n]|(?<=м),\s*|(?<=м)\s+и\s+", body, flags=re.I):
-        line = re.sub(
-            r"^(?:(?:здравствуйте|добрый день|нужен|нужно|кабель|прошу рассчитать|интересует|спасибо)[!,. :]*\s*)+",
-            "",
-            line.strip(),
-            flags=re.I,
-        )
-        if not line or re.fullmatch(
-            r"(?:сколько стоит|сколько будет стоить|можно сегодня забрать|что в наличии)\?",
+UNIT_NAMES = {
+    "м": "м метр метра метров",
+    "м²": "м² м2 кв.м",
+    "кг": "кг килограмм килограмма килограммов",
+    "л": "л литр литра литров",
+    "шт": "шт штука штуки штук",
+    "уп": "уп упаковка упаковки упаковок",
+    "меш": "меш мешок мешка мешков",
+    "пар": "пар пара пары",
+    "пач": "пач пачка пачки пачек",
+    "кор": "кор коробка коробки коробок",
+}
+ALIASES = {alias: key for key, words in UNIT_NAMES.items() for alias in words.split()}
+UNITS = "|".join(map(re.escape, sorted(ALIASES, key=len, reverse=True)))
+MEASURE = rf"(?P<count>[0-9]{{1,6}}(?:[.,][0-9]{{1,3}})?)\s*(?P<unit>{UNITS})"
+SUFFIX = re.compile(
+    rf"(?P<name>.+?)(?:\s*[—–:]\s*|\s+-\s+|\s+){MEASURE}"
+    r"(?P<single>\s+(?:одним (?:куском|отрезком)|целиком))?[.!? ]*",
+    re.I,
+)
+PREFIX = re.compile(rf"{MEASURE}\.?\s+(?P<name>.+?)[.!? ]*", re.I)
+INTRO = re.compile(
+    r"^(?:(?:здравствуйте|добрый день|мне|нужен|нужн[аыо]|хочу купить|у вас есть|прошу рассчитать|интересу(?:ет|ют)|спасибо|сколько сто(?:ит|ят)(?=\s)|есть ли)\b[!,. :]*\s*)+",
+    re.I,
+)
+
+
+# Одинаковая нормализация при загрузке каталога и при разборе заказа.
+FORMS = {
+    "бананов": "бананы",
+    "черепицы": "черепица",
+    "черепицу": "черепица",
+    "яблок": "яблоки",
+    "картофеля": "картофель",
+    "помидоров": "помидоры",
+    "риса": "рис",
+    "сахара": "сахар",
+    "муки": "мука",
+    "чая": "чай",
+    "молока": "молоко",
+    "сока": "сок",
+    "масла": "масло",
+    "воды": "вода",
+    "кирпича": "кирпич",
+    "кирпичей": "кирпич",
+    "цемента": "цемент",
+    "штукатурки": "штукатурка",
+    "ламината": "ламинат",
+    "плитки": "плитка",
+    "краски": "краска",
+    "утеплителя": "утеплитель",
+    "трубы": "труба",
+    "саморезов": "саморезы",
+    "перчаток": "перчатки",
+    "бумаги": "бумага",
+    "ручек": "ручка",
+    "ламп": "лампа",
+    "батареек": "батарейки",
+    "мыла": "мыло",
+    "салфеток": "салфетки",
+}
+
+
+def product_key(name):
+    # Скобки вокруг марки необязательны. Для кабеля сохраняем старую запись сечения.
+    name = " ".join(name.lower().translate(str.maketrans('()«»"', "     ")).split())
+    word, space, rest = name.partition(" ")
+    name = FORMS.get(word, word) + space + rest
+    if re.search(r"\d\s*[×хx]\s*\d", name):
+        return normal(name)
+    return name
+
+
+def parse_line(line):
+    match = SUFFIX.fullmatch(line) or PREFIX.fullmatch(line)
+    if not match:
+        return None
+    single = bool(match.groupdict().get("single"))
+    unit = ALIASES[match["unit"].lower()]
+    name = match["name"].strip().removesuffix(",").strip()
+    if unit == "м":
+        name = re.sub(r"^кабель\s+", "", name, flags=re.I)
+    if not name or name.endswith(("-", "+")) or (single and unit != "м"):
+        return None
+    qty = quantity(Decimal(match["count"].replace(",", ".")), unit)
+    return (product_key(name), qty, unit, single) if qty else None
+
+
+def order_lines(body):
+    body = re.sub(r"\bкв\.?\s*м\b|\bквадратн(?:ый метр|ых метр(?:а|ов))\b", "м²", body, flags=re.I)
+    body = re.sub(
+        r"\b(шт|уп|кор|пач|меш)\.(?= +(?!(?:сколько|что|можно)\b)[а-яё])", r"\1", body, flags=re.I
+    )
+    body = re.sub(r"(?<=[.!?])\s+(?=[А-Яа-яЁё])", "\n", body)
+    body = re.sub(rf"(?<=\d)\s*({UNITS})(?:,\s*|\s+и\s+)", r" \1\n", body, flags=re.I)
+    for line in re.split(r"[;\n]", body):
+        line = INTRO.sub("", " ".join(line.split()))
+        if line and not re.fullmatch(
+            r"(?:сколько сто(?:ит|ят)|сколько будет стоить|можно сегодня забрать|что в наличии)\?",
             line,
             re.I,
         ):
-            continue
-        match = re.fullmatch(
-            r"(.+?)\s*(?:[—–:-]\s*|\s+)([1-9]\d{0,5})\s*(?:м|метр(?:а|ов)?)(?:\s+(одним (?:куском|отрезком)|целиком))?[.! ]*",
-            line,
-            re.I,
-        )
-        if not match:
-            return None
-        code = normal(match[1])
-        if code in single or (match[3] and counts[code]):
-            return None
-        counts[code] += int(match[2])
-        if match[3]:
-            single.add(code)
+            yield line
+
+
+def parse(body):
+    """Проверяем все строки до обращения к каталогу. Текст письма не задаёт операции."""
+    counts = {}
+    try:
+        for line in order_lines(body):
+            parsed = parse_line(line)
+            if not parsed:
+                return None
+            code, qty, unit, single = parsed
+            old, previous_unit, previous_single = counts.get(code, (0, unit, False))
+            if previous_unit != unit or previous_single or (old and single):
+                return None
+            counts[code] = (add(old, qty, unit), unit, single)
+    except ValueError:
+        return None
     if not counts or len(counts) > 30:
         return None
-    return [(k, v, k in single) for k, v in counts.items()]
+    return [(code, *fields) for code, fields in counts.items()]
 
 
 def clarification(body):
@@ -113,26 +204,69 @@ def clarification(body):
     return "Уточните число жил, сечение и метраж каждой позиции. Например, ВВГнг 3×2,5 — 150 м. Укажите каждый товар с новой строки."
 
 
+CATEGORIES = {product_key(row[0].split("(")[0]) for row in GOODS}
+
+
+def inquiry(body):
+    name = product_key(INTRO.sub("", body.strip()).rstrip("?.!"))
+    return name if name in CATEGORIES or name == "черепица для крыши" else None
+
+
+def clarify_product(code, unit, catalog, body):
+    item = catalog.get(code)
+    if item:
+        answer = (
+            f"{item.name} продаётся в единицах «{item.unit}». Уточните количество в этих единицах."
+        )
+    else:
+        category = "черепица" if code == "черепица для крыши" else code
+        matches = [
+            i
+            for i in catalog.values()
+            if "(" in i.name and product_key(i.name.split("(")[0]) == category
+        ]
+        if not matches or len(matches) > 8:
+            return no_quote(body)
+        variants = [i for i in matches if i.unit == unit] or matches
+        choices = "\n".join(f"{i.name} — {money(i.price)}/{i.unit}." for i in variants)
+        answer = f"Варианты из каталога с ценой за единицу\n{choices}"
+    answer += "\nПришлите полное название, количество и единицу измерения."
+    return dict(lines=[], total=0, answer=answer, status="Нужно уточнение", product_question=True)
+
+
+def no_quote(body):
+    answer = clarification(body)
+    return dict(
+        lines=[],
+        total=0,
+        answer=answer,
+        status="К менеджеру" if answer == MANAGER else "Нужно уточнение",
+    )
+
+
 def quote(body, items):
     order = parse(body)
-    if order:
-        catalog_items = items() if callable(items) else items
-        catalog = {normal(item.name): item for item in catalog_items}
-        if len(catalog) != len(catalog_items):
-            raise ValueError
-        if any(code not in catalog for code, _, _ in order):
-            order = None
-    if not order:
-        answer = clarification(body)
-        return dict(
-            lines=[],
-            total=0,
-            answer=answer,
-            status="К менеджеру" if answer == MANAGER else "Нужно уточнение",
-        )
+    category = None if order else inquiry(body)
+    if not order and not category:
+        return no_quote(body)
+    catalog_items = items() if callable(items) else items
+    catalog = {product_key(item.name): item for item in catalog_items}
+    if len(catalog) != len(catalog_items):
+        raise ValueError
+    if category:
+        return clarify_product(category, None, catalog, body)
+    for code, _, unit, _ in order:
+        if code not in catalog or catalog[code].unit != unit:
+            if len(order) == 1:
+                return clarify_product(code, unit, catalog, body)
+            return no_quote(body)
+    return calculate(order, catalog)
+
+
+def calculate(order, catalog):
     lines = []
     text = ["Здравствуйте! Предварительный расчёт по вашей заявке.", ""]
-    for code, want, single in order:
+    for code, want, unit, single in order:
         item = catalog[code]
         qty = min(want, item.free)
         if single and (item.longest is None or item.longest < want):
@@ -141,22 +275,21 @@ def quote(body, items):
         elif not qty:
             detail = "Нет в наличии. Срок уточните у менеджера."
         else:
-            detail = (
-                f"Доступно {qty} из {want} м по {money(item.price)}/м — {money(qty * item.price)}."
-            )
+            detail = f"Доступно {str(qty).replace('.', ',')} из {amount_text(want, unit)} по {money(item.price)}/{unit} — {money(cost(item.price, qty))}."
             if qty < want:
-                detail += f" Срок поставки остальных {want - qty} м уточните у менеджера."
+                detail += f" Срок поставки остальных {amount_text(add(want, -qty, unit), unit)} уточните у менеджера."
         lines.append(
             dict(
                 name=item.name,
                 want=want,
                 qty=qty,
                 price=item.price,
-                cost=qty * item.price,
+                cost=cost(item.price, qty),
+                unit=unit,
                 single=single,
             )
         )
-        text.append(f"{item.name} ({want} м) — {detail}")
+        text.append(f"{item.name} ({amount_text(want, unit)}) — {detail}")
     total = sum(row["cost"] for row in lines)
     if total:
         text.extend(
@@ -167,9 +300,13 @@ def quote(body, items):
             ]
         )
     text.append(manager_contact())
+    short = any(row["qty"] < row["want"] for row in lines)
+    partial = short and any(row["qty"] > 0 for row in lines)
+    status = "Расчёт готов" if total else "Нет подтверждённого объёма"
     return dict(
+        partial=partial,
         lines=lines,
         total=total,
         answer="\n".join(text),
-        status="Расчёт готов" if total else "Нет подтверждённого объёма",
+        status="Частично в наличии" if partial else status,
     )

@@ -363,13 +363,18 @@ def response(
 
 def initial_quote(body, load, state, router_key, book):
     facts = state.facts
+    if state.product_question:
+        body = fresh_text(body)
     result = quote(body, load)
+    state.product_question = result.get("product_question", False)
     lines = result["lines"]
-    short = any(row["qty"] < row["want"] for row in lines)
-    state.partial_offer = short and any(row["qty"] > 0 for row in lines)
-    if book and lines and not short:
+    state.partial_offer = result.get("partial", False)
+    if book and result["total"] and not state.partial_offer:
         state.cart.choices = (
-            tuple(Line(row["name"], row["want"], row["price"], row["single"]) for row in lines),
+            tuple(
+                Line(row["name"], row["want"], row["price"], row["single"], row["unit"])
+                for row in lines
+            ),
         )
         result["answer"] += state.cart.instruction()
     if facts and result["status"] == "К менеджеру":
@@ -377,11 +382,11 @@ def initial_quote(body, load, state, router_key, book):
         result["answer"] = (
             f"Здравствуйте! Правильно понимаю, вам нужен {material}кабель длиной {facts.meters} м (число жил — {facts.cores})? Уточните, пожалуйста, сечение каждой жилы в мм²."
         )
-    if router_key and not result["lines"]:
+    if router_key and not result["lines"] and not state.product_question:
         result["answer"] = clarify(
             body, router_key, result["answer"], on_section_question=state.remember_section_question
         )
-    elif router_key:
+    elif router_key and lines:
         print("Точная позиция найдена локально. Запрос к Gemini не нужен.")
     header = (
         "ТЕСТ · Коммерческое предложение на вымышленных данных. Не является офертой.\n\n"

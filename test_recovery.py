@@ -291,6 +291,40 @@ class Recovery(unittest.TestCase):
         self.assertNotIn("Подтверждаю заказ", reply)
         self.assertEqual(self.states(), ["sent", "ignored", "ignored"])
 
+    def test_service_catalog_orders(self):
+        from quotes import money
+        from test_products import CASES
+
+        init(self.root)
+        items = snapshot("excel", self.root)
+        self.args.service = True
+        self.session()
+        with (
+            patch("time.time", return_value=2000000000) as clock,
+            patch("gmail_test.clarify") as model,
+        ):
+            for index, (product, brand, unit, _price) in enumerate(CASES, 1):
+                buyer = f"buyer{index}@example.test"
+                self.messages[index] = letter(
+                    buyer, f"order{index}", f"Нужны {product} {brand} 3 {unit}"
+                )
+                if index % 11 == 0 or index == len(CASES):
+                    self.session(key="dummy", items=items)
+                    clock.return_value += 61
+            self.session(key="dummy", items=items)
+            model.assert_not_called()
+        self.assertEqual(self.states(), ["sent"] * len(CASES))
+        self.assertEqual(self.smtp.send_message.call_count, len(CASES))
+        for index, (call, row) in enumerate(
+            zip(self.smtp.send_message.call_args_list, CASES, strict=True), 1
+        ):
+            product, brand, unit, price = row
+            msg = call.args[0]
+            self.assertEqual(msg["To"], f"buyer{index}@example.test")
+            self.assertIn(f"{product} ({brand})", msg.get_content())
+            self.assertIn(f"3 из 3 {unit}", msg.get_content())
+            self.assertIn(money(price * 3), msg.get_content())
+
     def test_disconnect_while_fetching(self):
         self.session()
         self.messages[1] = letter(A, "a", ORDER_A)

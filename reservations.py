@@ -11,15 +11,17 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from quantities import Unit, add, amount_text, cost, quantity
 from quotes import manager_contact, money, normal
 
 
 @dataclass(frozen=True)
 class Line:
     name: str
-    metres: int
+    metres: int | float  # Имя поля сохранено для прежних переписок. Количество в unit.
     price: int
     single: bool = True
+    unit: Unit = "м"
 
 
 def digest(*parts):
@@ -46,8 +48,8 @@ def parse_date(value):
 
 
 def describe(lines):
-    summary = "\n".join(f"{line.name} — {line.metres} м." for line in lines)
-    total = money(sum(line.price * line.metres for line in lines))
+    summary = "\n".join(f"{line.name} — {amount_text(line.metres, line.unit)}." for line in lines)
+    total = money(sum(cost(line.price, line.metres) for line in lines))
     return f"{summary}\nИтого {total}."
 
 
@@ -90,6 +92,15 @@ def status(row, now):
     return code, f"Резерв {code} действует до {local_time(deadline)}."
 
 
+def stored_lines(data):
+    for row in json.loads(data):
+        # В старой базе каждая строка была парой [товар, метры].
+        sku, qty, unit = (*row, "м") if len(row) == 2 else row
+        if not quantity(qty, unit):
+            raise StockConflict
+        yield sku, qty, unit
+
+
 class Book:
     def __init__(self, folder, account, source, load, *, approve=None, clock=time.time):
         self.path = Path(folder) / "reservations.db"
@@ -116,10 +127,9 @@ class Book:
                (state='issued' OR (state='held' AND deadline>?))""",
             (self.scope, self.clock()),
         ):
-            for sku, qty in json.loads(data):
-                if type(qty) is not int or qty <= 0:
-                    raise StockConflict
-                held[normal(sku)] = held.get(normal(sku), 0) + qty
+            for sku, qty, unit in stored_lines(data):
+                key = (normal(sku), unit)
+                held[key] = add(held.get(key, 0), qty, unit)
         items = []
         seen = set()
         for item in self.load():
@@ -127,7 +137,7 @@ class Book:
             if sku in seen:
                 raise StockConflict
             seen.add(sku)
-            qty = held.pop(sku, 0)
+            qty = held.pop((sku, item.unit), 0)
             if qty > item.free:
                 raise StockConflict
             if qty:
@@ -137,7 +147,9 @@ class Book:
                     length = max(0, length - qty)
                     if not length and item.free > qty:
                         length = None
-                item = item.model_copy(update={"reserved": item.reserved + qty, "longest": length})
+                item = item.model_copy(
+                    update={"reserved": add(item.reserved, qty, item.unit), "longest": length}
+                )
             items.append(item)
         if held:
             raise StockConflict
@@ -176,7 +188,7 @@ class Book:
             if deadline <= self.clock():
                 return None, "Срок уже истёк. Резерв не оформлен."
             code = secrets.token_hex(8)
-            data = json.dumps([(line.name, line.metres) for line in lines])
+            data = json.dumps([(line.name, line.metres, line.unit) for line in lines])
             db.execute(
                 """INSERT INTO orders(scope,owner,request,code,lines,state,deadline)
                    VALUES(?,?,?,?,?,'held',?)""",
@@ -228,7 +240,9 @@ def manage(book):
     actions = {"отменить": "cancelled", "выдать": "issued"}
     while rows := book.active():
         for code, lines, deadline in rows:
-            summary = ", ".join(f"{name} — {qty} м" for name, qty in json.loads(lines))
+            summary = ", ".join(
+                f"{name} — {amount_text(qty, unit)}" for name, qty, unit in stored_lines(lines)
+            )
             print(f"{code} · до {local_time(deadline)} · {summary}")
         value = (
             input("«отменить КОД» или «выдать КОД» после получения товара. Enter — выход. ")
@@ -250,13 +264,13 @@ def check(lines, items):
     if not lines or len({normal(line.name) for line in lines}) != len(lines):
         raise StockConflict
     for line in lines:
-        if type(line.metres) is not int or line.metres <= 0:
+        if not quantity(line.metres, line.unit):
             raise StockConflict
         item = items.get(normal(line.name))
-        if not item or item.name != line.name or item.price != line.price:
+        if not item or item.name != line.name or item.price != line.price or item.unit != line.unit:
             return "Товар или цена изменились. Нужно обновить расчёт."
         if item.free < line.metres:
-            return f"{line.name} — сейчас свободно {item.free} м из запрошенных {line.metres} м."
+            return f"{line.name} — сейчас свободно {amount_text(item.free, item.unit)} из запрошенных {amount_text(line.metres, line.unit)}."
         if line.single and (item.longest is None or item.longest < line.metres):
             return f"{line.name} — цельный отрезок {line.metres} м не подтверждён."
     return None

@@ -9,6 +9,8 @@ from email.parser import BytesParser
 from pathlib import Path
 from urllib.parse import quote
 
+from quotes import inquiry, parse
+
 PRODUCT = re.compile(r"\b(?:кабел\w*|провод(?:а|ов|ы|ом)?|ввг\w*|пвс|кг\s*\d)")
 INTENT = re.compile(
     r"\b(?:нуж\w*|куп\w*|интересу\w*|цен\w*|сто\w*|наличи\w*|заявк\w*|"
@@ -38,7 +40,12 @@ def candidate(msg):
     part = msg.get_body(preferencelist=("plain",))
     body = part.get_content() if part and not part.is_attachment() else ""
     text = " ".join((str(msg.get("Subject", "")) + " " + body).casefold().split())
-    return bool(PRODUCT.search(text) and INTENT.search(text) and not IGNORE.search(text))
+    if IGNORE.search(text):
+        return False
+    return bool(
+        (PRODUCT.search(text) and INTENT.search(text))
+        or (len(body) <= 3000 and (parse(body) or inquiry(body)))
+    )
 
 
 def junk_folder(box):
@@ -65,7 +72,7 @@ def notify(db, account, folder, thread, message_id, verified):
         note = "Домен прошёл проверку DMARC." if verified else "Отправитель требует проверки."
         url = f"https://mail.google.com/mail/u/?authuser={quote(account, safe='')}#{folder}/{thread:x}"
         print(
-            f"[Менеджеру · {label}] Возможная заявка на кабель. {note} Ответ не отправлен.\n{url}",
+            f"[Менеджеру · {label}] Возможная заявка на товар. {note} Ответ не отправлен.\n{url}",
             flush=True,
         )
 

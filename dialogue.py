@@ -75,11 +75,16 @@ class Dialogue:
     pending_section: str = ""
     cart: Cart = field(default_factory=Cart)
     partial_offer: bool = False
+    product_question: bool = False
 
     @property
     def keeps_context(self):
         return not self.closed and bool(
-            self.partial_offer or self.facts or self.cart.choices or self.cart.code
+            self.partial_offer
+            or self.product_question
+            or self.facts
+            or self.cart.choices
+            or self.cart.code
         )
 
     def remember_section_question(self, facts):

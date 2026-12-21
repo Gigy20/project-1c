@@ -447,8 +447,8 @@
           <table>
             <thead>
               <tr>
-                <th>Кабель</th>
-                <th>Цена за м</th>
+                <th>Товар</th>
+                <th>Цена за единицу</th>
                 <th>На складе</th>
                 <th>Резерв</th>
                 <th>Свободно</th>
@@ -474,6 +474,8 @@
     const presets = {
       Частично:
         "Здравствуйте!\nВВГнг 3×2,5 — 150 м\nВВГнг 3×1,5 — 200 м\nСколько будет стоить?",
+      Бананы: "Бананы Тропинка — 2,5 кг",
+      Черепица: "Черепица Красный скат — 120 м²",
       "В наличии": "ВВГнг 3×1,5 — 100 м",
       "Нет на складе": "ПВС 2×1,5 — 60 м",
       "К менеджеру": "Как связаться с менеджером?",
@@ -504,6 +506,8 @@
     }
     function table(stock, lines) {
       $("rows").replaceChildren();
+      const requested = new Set(lines.map((line) => line.name));
+      stock.sort((a, b) => Number(requested.has(b.name)) - Number(requested.has(a.name)));
       stock.forEach((s, i) => {
         let l = lines.find((x) => x.name === s.name),
           tr = $("rows").insertRow(),
@@ -513,18 +517,20 @@
           '<svg class="reel" width="30" height="29" viewBox="0 0 32 30"><g fill="' +
           ["#e67832", "#3174b8", "#388976", "#68768d"][i % 4] +
           '"><ellipse cx="20" cy="13" rx="10" ry="12"/><path d="M10 5h12v18H10z"/><path d="M15 5v17m4-18v19m4-19v18" stroke="#172639" opacity=".45"/><ellipse cx="11" cy="16" rx="10" ry="12" stroke="white"/><ellipse cx="11" cy="16" rx="5" ry="7" stroke="#172639" fill="white" stroke-width="3"/></g></svg>';
+        if (s.unit !== "м") c.replaceChildren();
         c.append(s.name);
+        const count = (n) => n.toLocaleString("ru-RU") + " " + s.unit;
         [
-          price(s.price),
-          s.amount + " м",
-          s.reserved + " м",
-          free + " м",
-          l ? l.want + " м" : "—",
-          l ? l.qty + " м" : "—",
+          price(s.price) + "/" + s.unit,
+          count(s.amount),
+          count(s.reserved),
+          count(free),
+          l ? count(l.want) : "—",
+          l ? count(l.qty) : "—",
         ].forEach((v) => {
           let cell = tr.insertCell();
           cell.textContent = v;
-          if (v === "0 м" || v === "—") cell.className = "zero";
+          if (v === count(0) || v === "—") cell.className = "zero";
         });
       });
     }
