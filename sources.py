@@ -112,6 +112,7 @@ def init(folder=ROOT, *, seed_excel=True):
         seed_excel
         and not (folder / "stock.xlsx").exists()
         and not (folder / "catalog-excel.db").exists()
+        and not (folder / "excel-map.json").exists()
     ):
         book = Workbook()
         sheet = book.worksheets[0]
@@ -128,7 +129,7 @@ def init(folder=ROOT, *, seed_excel=True):
         book.save(folder / "stock.xlsx")
 
 
-def excel_rows(content):
+def excel_book(content):
     if len(content) > MAX_BYTES:
         raise ValueError
     with ZipFile(BytesIO(content)) as archive:
@@ -139,8 +140,12 @@ def excel_rows(content):
             or any(f.filename.lower().endswith(".bin") for f in files)
         ):
             raise ValueError
+    return load_workbook(BytesIO(content), read_only=True, keep_links=False)
+
+
+def excel_rows(content):
     deadline = time.perf_counter() + 120
-    book = load_workbook(BytesIO(content), read_only=True, keep_links=False)
+    book = excel_book(content)
     try:
         if len(book.worksheets) != 1:
             raise ValueError

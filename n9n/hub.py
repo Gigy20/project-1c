@@ -21,7 +21,7 @@ from .schema import Company, Payment, Profile, Pulse
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 FILES = """pyproject.toml uv.lock gmail_test.py services.py monitor.py mail_queue.py spam_review.py
-quotes.py catalog.py sources.py demo_goods.py quantities.py gemini.py vps_credentials.py dialogue.py
+quotes.py order_text.py catalog.py excel_map.py sources.py demo_goods.py quantities.py gemini.py vps_credentials.py dialogue.py
 options.py reservations.py deploy/metrazh-mail.service deploy/set-credential.sh
 n9n/__init__.py n9n/schema.py n9n/agent.py n9n/catalog.py n9n/metrics.py
 n9n/agent.service n9n/agent.timer n9n/install.sh n9n/VPS.md n9n/example.py n9n/example.json""".split()

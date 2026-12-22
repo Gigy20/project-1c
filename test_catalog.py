@@ -21,6 +21,7 @@ from options import request_specs
 from quotes import quote
 from reservations import Book, Line
 from sources import PRODUCT_HEAD, UNIT_HEAD, SnapshotAgeError, init
+from web_testing import sign_in
 
 
 def workbook(path, count, price=125):
@@ -115,6 +116,7 @@ class CatalogTest(unittest.TestCase):
 
     def test_paged_web(self):
         client = TestClient(application(self.root))
+        sign_in(client, self.root)
         page = client.get("/api/catalog/excel", params={"offset": 100, "name": "Товар 4"}).json()
         self.assertEqual(page["size"], 120)
         self.assertEqual(len(page["items"]), 20)

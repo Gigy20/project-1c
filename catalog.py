@@ -12,6 +12,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 import sources
+from excel_map import mapped_rows, profile_token
 from options import cable_fields
 from quotes import lookup_keys, normal, product_key
 from sources import MAX_BYTES, ROOT, Item, SnapshotAgeError
@@ -32,7 +33,16 @@ def signature(source, folder):
         raise SnapshotAgeError("Нет доступа к источнику склада.") from exc
     if not 0 <= time.time() - info.st_mtime <= 86400:
         raise SnapshotAgeError(f"Файл {FILES[source]} старше 24 часов или датирован будущим.")
-    return json.dumps([VERSION, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns])
+    return json.dumps(
+        [
+            VERSION,
+            info.st_ino,
+            info.st_size,
+            info.st_mtime_ns,
+            info.st_ctime_ns,
+            profile_token(folder) if source == "excel" else None,
+        ]
+    )
 
 
 def rows(source, folder):
@@ -40,7 +50,7 @@ def rows(source, folder):
         return sources.snapshot("bitrix", folder)
     with (folder / FILES[source]).open("rb") as stream:
         content = stream.read(MAX_BYTES + 1)
-    return sources.excel_rows(content) if source == "excel" else sources.json_rows(content)
+    return mapped_rows(content, folder) if source == "excel" else sources.json_rows(content)
 
 
 def connect(path):

@@ -1,5 +1,6 @@
 <!doctype html>
 <html lang="ru">
+  <link rel="icon" href="data:," />
   <meta charset="utf-8" /><meta
     name="viewport"
     content="width=device-width, initial-scale=1"
@@ -37,7 +38,20 @@
       gap: 12px;
     }
     nav {
-      height: 68px;
+      min-height: 68px;
+      flex-wrap: wrap;
+    }
+    nav a {
+      color: #bdc9d6;
+      text-decoration: none;
+      padding: 6px;
+    }
+    nav a:hover, nav button:hover {
+      color: white;
+    }
+    nav .end {
+      overflow-wrap: anywhere;
+      max-width: 180px;
     }
     .logo {
       font-size: 23px;
@@ -48,7 +62,7 @@
     nav button {
       color: #bdc9d6;
       background: none;
-      height: 100%;
+      height: 48px;
       border-radius: 0;
       padding: 0 10px;
       border-bottom: 3px solid transparent;
@@ -305,6 +319,7 @@
         padding: 0 14px;
       }
       nav {
+        padding-block: 8px;
         gap: 5px;
       }
       .logo {
@@ -349,7 +364,9 @@
       ><span class="logo">Метраж</span
       ><button class="active" id="home">Заявка</button
       ><button id="log">История писем</button
-      ><span class="end"><i class="dot"></i>Локальный SMTP</span>
+      ><a href="/manager">Кабинет</a>
+      <a href="/excel" id="map" hidden>Настройка Excel</a>
+      <span class="end" id="username"></span><button id="logout">Выйти</button>
     </nav>
   </header>
   <main>
@@ -441,7 +458,7 @@
         <div class="row">
           <h2>Остатки на складе</h2>
           <small id="caption"></small
-          ><a class="end" href="/stock.xlsx">Скачать Excel ↓</a>
+          ><a id="download" hidden class="end" href="/stock.xlsx">Скачать Excel ↓</a>
         </div>
         <div class="tabs" id="paging">
           <small id="range" aria-live="polite"></small>
@@ -480,6 +497,7 @@
     const presets = {
       Частично:
         "Здравствуйте!\nВВГнг 3×2,5 — 150 м\nВВГнг 3×1,5 — 200 м\nСколько будет стоить?",
+      Список: "Добрый день! Рассчитайте, пожалуйста, 2,5 кг бананов Тропинка, а также 5 штук черепицы Каменный двор. Сколько будет стоить всё вместе?",
       Бананы: "Бананы Тропинка — 2,5 кг",
       Черепица: "Черепица Красный скат — 120 м²",
       "В наличии": "ВВГнг 3×1,5 — 100 м",
@@ -495,11 +513,13 @@
         body
           ? {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              headers: { "Content-Type": "application/json", "X-Metrazh": "1" },
               body: JSON.stringify(body),
             }
           : {},
       );
+      if (r.status === 401) location.replace("/login?next=/");
+      if (r.status === 409) throw Error("Заявка уже подтверждена или недоступна.");
       if (!r.ok && url.startsWith("catalog/export"))
         throw Error(
           "Сначала импортируйте свежую выгрузку 1С по инструкции README.",
@@ -510,6 +530,19 @@
         );
       return r.json();
     }
+    const session = api("session").then(user => {
+      $("username").textContent = user.username;
+      $("map").hidden = $("download").hidden = user.role !== "admin";
+      return user;
+    }).catch(e => { $("error").textContent = e.message; });
+    $("logout").onclick = async () => {
+      try {
+        await api("logout", {});
+        location.replace("/login");
+      } catch {
+        alert("Не удалось выйти. Проверьте подключение и повторите.");
+      }
+    };
     function table(stock, lines) {
       $("rows").replaceChildren();
       const requested = new Set(lines.map((line) => line.name));
@@ -667,6 +700,7 @@
       $("log").classList.toggle("active", open);
       if (!open) return;
       try {
+        const user = await session;
         let rows = await api("mail");
         $("history").textContent = rows.length
           ? ""
@@ -685,10 +719,26 @@
             a.append(p);
           }
           a.lastChild.className = "letter";
+          if (user?.role === "admin" && m.result.total && !m.result.partial &&
+              m.result.lines?.length && m.result.lines.every(l => l.want === l.qty)) {
+            const b = document.createElement("button");
+            b.textContent = "Имитировать подтверждение покупателя";
+            b.onclick = async () => {
+              if (!confirm("Имитировать согласие учебного покупателя? Резерв потребуется одобрить отдельно в кабинете.")) return;
+              b.disabled = true;
+              try {
+                await api("simulate-confirmation", {message:m.id});
+                b.replaceWith("Подтверждение принято. Откройте кабинет для решения по резерву.");
+              } catch(e) {
+                b.replaceWith(e.message);
+              }
+            };
+            a.append(b);
+          }
           $("history").append(a);
         }
       } catch (e) {
-        $("error").textContent = e.message;
+        $("history").textContent = e.message;
       }
     }
     $("home").onclick = () => historyView(false);

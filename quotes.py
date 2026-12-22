@@ -5,6 +5,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from demo_goods import GOODS
+from order_text import LEADING, TRAILING, pair, prepare
 from quantities import add, amount_text, cost, quantity
 
 
@@ -125,6 +126,7 @@ def parse_line(line):
 
 
 def order_lines(body):
+    body = prepare(body, UNITS)
     body = re.sub(r"\bкв\.?\s*м\b|\bквадратн(?:ый метр|ых метр(?:а|ов))\b", "м²", body, flags=re.I)
     body = re.sub(
         r"\b(шт|уп|кор|пач|меш)\.(?= +(?!(?:сколько|что|можно)\b)[а-яё])", r"\1", body, flags=re.I
@@ -133,18 +135,28 @@ def order_lines(body):
     body = re.sub(rf"(?<=\d)\s*({UNITS})(?:,\s*|\s+и\s+)", r" \1\n", body, flags=re.I)
     for line in re.split(r"[;\n]", body):
         line = INTRO.sub("", " ".join(line.split()))
-        if line and not re.fullmatch(
-            r"(?:сколько сто(?:ит|ят)|сколько будет стоить|можно сегодня забрать|что в наличии)\?",
-            line,
-            re.I,
-        ):
+        line = INTRO.sub("", LEADING.sub("", line))
+        if line and not TRAILING.fullmatch(line):
             yield line
 
 
-def parse(body):
-    """Проверяем все строки до обращения к каталогу. Текст письма не задаёт операции."""
+def parse(body, groups=None):
+    """Каждый фрагмент должен иметь однозначный товар, количество и единицу."""
     try:
-        return combine(parse_line(line) for line in order_lines(body))
+        lines = []
+        for line in order_lines(body):
+            group = pair(line)
+            if group:
+                names, counts, unit, kind = group
+                if unit.lower() not in ALIASES:
+                    return None
+                if groups is not None:
+                    groups.append((kind, counts, ALIASES[unit.lower()]))
+                for name, count in zip(names, counts, strict=True):
+                    lines.append(parse_line(f"{name} — {count} {unit}"))
+            else:
+                lines.append(parse_line(line))
+        return combine(lines)
     except ValueError:
         return None
 
@@ -281,8 +293,9 @@ def typo_question(item):
     )
 
 
-def quote(body, items):
-    order = parse(body)
+def quote(body, items, *, router_key=""):
+    groups = []
+    order = parse(body, groups)
     category = None if order else inquiry(body)
     if not order and not category:
         return no_quote(body)
@@ -308,6 +321,15 @@ def quote(body, items):
             if len(order) == 1:
                 return clarify_product(code, unit, catalog, body)
             return no_quote(body)
+    return checked_calculation(order, catalog, groups, router_key)
+
+
+def checked_calculation(order, catalog, groups, router_key):
+    if groups and router_key:
+        from gemini import confirm_groups
+
+        if not confirm_groups(groups, router_key):
+            return no_quote("")
     return calculate(order, catalog)
 
 

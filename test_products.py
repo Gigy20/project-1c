@@ -18,6 +18,7 @@ from reservations import Book, stored_lines
 from sources import HEAD, init, snapshot
 from spam_review import candidate
 from test_mailbox import ACCOUNT, A
+from web_testing import sign_in
 
 # 30 видов, отдельно проверяем другие марки бананов и черепицы.
 CASES = [
@@ -102,6 +103,7 @@ class Products(unittest.TestCase):
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         with TestClient(application(self.root, port)) as client:
+            sign_in(client, self.root)
             for product, brand, unit, price in CASES:
                 with self.subTest(product=product, brand=brand):
                     payload = {"source": "excel", "body": f"{product} {brand} 3 {unit}"}

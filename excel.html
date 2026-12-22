@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="ru">
+  <link rel="icon" href="data:," />
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Метраж · Настройка Excel</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#192637;background:#f4f5f7;font:14px/1.5 "Segoe UI",Arial,sans-serif}
+header{background:#122236;color:white}
+nav,main{max-width:1190px;padding:0 28px;margin:auto}
+nav,.row,.actions{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+nav{min-height:68px}
+.logo{font-size:23px;font-weight:750;letter-spacing:-.7px;margin-right:25px}
+a{color:#175b99;text-decoration:none;font-weight:600}
+nav a,nav button{color:#bdc9d6;background:transparent;padding:22px 10px 19px;border:0;border-bottom:3px solid transparent;border-radius:0}
+nav a:hover,nav button:hover,nav a[aria-current]{color:white;border-color:#ff8247}
+.end{margin-left:auto}
+h1,h2,p{margin:0}
+h1{font-size:30px;letter-spacing:-.9px}
+h2{font-size:18px;letter-spacing:-.3px;display:flex;align-items:center;gap:10px}
+h2 span{background:#fff0e6;color:#ae450c;font-size:14px;border-radius:8px;padding:4px 10px}
+p,small{color:#50627a}
+main{padding-bottom:50px}
+.title{margin:30px 0 22px}
+section{padding:22px 24px;margin:16px 0;background:white;border-radius:14px;border:1px solid #dfe5ec;box-shadow:0 3px 6px #19344b05}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 22px;margin-top:18px}
+select,input,button{font:inherit;border:1px solid #ccd6e0;min-width:0;padding:10px 12px;border-radius:8px;color:inherit;background:white}
+select,input{display:block;width:100%;margin-top:5px;font-weight:400}
+label{font-weight:600;font-size:13px}
+button{font-weight:600;cursor:pointer}
+button:disabled,select:disabled{opacity:.55;cursor:default}
+.primary{color:#fff;background:#bf470c;border-color:#bf470c}
+.status{color:#176550;background:#e6f6ef;border-radius:8px;padding:10px 14px;overflow-wrap:anywhere}
+.bad{background:#fff0e8;color:#8f3407}
+.actions{margin-top:18px}
+#sample{overflow:auto}
+table{width:100%;margin-top:15px;text-align:right;border-collapse:collapse;white-space:nowrap}
+td,th{padding:10px 8px;border-bottom:1px solid #e8ebef}
+th{background:#f5f7fa;color:#50627a;font-size:12px}
+td:first-child,th:first-child{text-align:left}
+details{margin-top:20px;border-top:1px solid #e8ebef;padding-top:15px}
+summary{cursor:pointer;color:#175b99;font-weight:600}
+@media(max-width:750px){.grid{grid-template-columns:1fr 1fr}.logo{width:40%;margin:0}nav,main{padding:0 14px}nav a{order:1;font-size:13px;padding:8px 4px}nav button{padding:12px 0}section{padding:16px}.actions .end{margin:0}}
+@media(max-width:500px){.grid{grid-template-columns:1fr}.title{margin:18px 0}h1{font-size:25px}nav{gap:7px}.logo{width:auto}#user{max-width:38vw;overflow:hidden}}
+</style>
+<header><nav>
+<span class="logo">Метраж</span><a href="/">Заявка</a><a href="/manager">Кабинет</a>
+<a href="/excel" aria-current="page">Настройка Excel</a>
+<span id="user" class="end"></span><button id="logout">Выйти</button>
+</nav></header>
+<main>
+<div class="title row"><div><h1>Настройка Excel</h1><p>Свяжите поля склада со столбцами прайса. Порядок столбцов можно менять.</p></div>
+<a class="end" href="/stock.xlsx">Скачать текущий XLSX ↓</a></div>
+<section>
+<h2><span>1</span>Источник данных</h2>
+<p style="margin-top:10px">Сохраните прайс на компьютере с программой в <b>data/stock.xlsx</b> и закройте Excel. Для проверки используйте вымышленные данные.</p>
+<div class="grid">
+<label>Лист<select id="sheet"></select></label>
+<label>Строка заголовков<input type="number" id="row" min="1" max="100" step="1" value="1"></label>
+<div style="align-self:end"><button id="read">Перечитать файл</button></div>
+</div>
+</section>
+<section>
+<div class="row"><h2><span>2</span>Соответствие столбцов</h2><small id="active" class="end"></small></div>
+<div class="grid">
+<label>Как указан остаток<select id="balance"><option value="total">Общий, вычесть резерв</option><option value="free">Свободный, резерв уже вычтен</option><option value="none">Склад без резервов</option></select></label>
+<label>Цена за единицу<select id="currency"><option value="rub">Рубли</option><option value="kop">Копейки</option></select></label>
+<label>Единицы измерения<select id="default"><option value="">Из столбца</option></select></label>
+</div>
+<div class="grid" id="columns"></div>
+<details><summary>Артикул, синонимы и характеристики</summary><div class="grid" id="extra"></div></details>
+</section>
+<section>
+<h2><span>3</span>Контрольный расчёт</h2>
+<p style="margin-top:8px">Сверьте первые три товара с прайсом. При сохранении программа проверит все строки и обновит индекс.</p>
+<div id="sample"></div>
+<div class="actions">
+<button id="preview">Проверить строки</button>
+<button id="apply" class="primary" disabled>Сохранить настройку</button>
+<button class="end" id="reset">Стандартный шаблон</button>
+</div>
+</section>
+<div id="notice" role="status" aria-live="polite"></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const fields={
+name:["Наименование","товар","кабель","номенклатура","наименование","название","описание"],
+price:["Цена продажи","цена, ₽/ед.","цена, ₽/м","цена","розница","цена продажи","прайс"],
+amount:["Количество","остаток","остаток, м","количество","наличие","свободно","доступно"],
+reserved:["Резерв","резерв","резерв, м","в резерве","зарезервировано"],
+unit:["Единица","единица","ед. изм.","мера","ед","ед.изм."],
+longest:["Длина цельного отрезка, м","макс. свободный отрезок, м"],
+sku:["Артикул","артикул","код","sku"],aliases:["Синонимы","синонимы"],
+insulation:["Изоляция","изоляция"],smoke:["Дымовыделение","дымовыделение"],flexibility:["Гибкость","гибкость"]
+};
+let rev="",checked="",busy=false;
+function status(text,bad=false){
+ $("notice").textContent=text;$("notice").className=bad?"status bad":"status";
+}
+async function request(path,data){
+ const r=await fetch(path,data?{method:"POST",headers:{"Content-Type":"application/json","X-Metrazh":"1"},body:JSON.stringify(data)}:{});
+ if(r.status===401){location.replace("/login?next=/excel");throw Error("Войдите снова.");}
+ const result=await r.json();
+ if(!r.ok)throw Error(typeof result.detail==="string"?result.detail:"Проверьте соответствие полей. Столбцы не должны повторяться.");
+ return result;
+}
+for(const u of ["шт","кг","м","м²","л","уп","меш","пар","пач","кор"])$("default").add(new Option("Все товары в "+u,u));
+for(const [i,[key,[name]]] of Object.entries(fields).entries()){
+ const label=document.createElement("label"),select=document.createElement("select");
+ label.textContent=name;select.id="f-"+key;label.append(select);$(i<6?"columns":"extra").append(label);
+}
+function invalidate(){
+ checked="";$("apply").disabled=true;$("sample").replaceChildren();
+ $("f-reserved").disabled=$("balance").value!=="total";$("f-unit").disabled=!!$("default").value;
+}
+function setBusy(value){
+ busy=value;for(const e of document.querySelectorAll("main button,main input,main select"))e.disabled=value;
+ if(!value){$("f-reserved").disabled=$("balance").value!=="total";$("f-unit").disabled=!!$("default").value;
+ $("apply").disabled=!checked;$("preview").disabled=!rev;$("reset").disabled=!rev;}
+}
+async function read(){
+ rev="";invalidate();
+ const q=new URLSearchParams();
+ if($("sheet").value){q.set("sheet",$("sheet").value);q.set("row",$("row").value);}
+ const d=await request("/api/excel?"+q);
+ $("sheet").replaceChildren(...d.sheets.map(n=>new Option(n,n)));$("sheet").value=d.sheet;$("row").value=d.row;
+ const saved=d.profile?.sheet===d.sheet&&d.profile.row===d.row?d.profile:null;
+ $("active").textContent=saved?"Сохранённая настройка":"Предложено по заголовкам";
+ for(const [key,[title,...guesses]] of Object.entries(fields)){
+  const s=$("f-"+key);s.replaceChildren(new Option("Не выбрано",""));
+  for(const name of d.headers){
+   if(!name)continue;const o=new Option(name,name);
+   o.disabled=d.headers.filter(h=>h===name).length!==1;s.add(o);
+   if(!saved&&!o.disabled&&guesses.includes(name.toLowerCase())&&!s.value)s.value=name;
+  }
+  if(saved)s.value=saved.fields[key]||"";
+ }
+ $("balance").value=saved?.balance||"total";$("currency").value=saved?.currency||"rub";
+ $("default").value=saved?.default_unit||"";
+ rev=d.revision;invalidate();
+ if(!d.headers.some(Boolean)){status("Заголовков нет или больше 128 колонок. Выберите другой лист или строку.",true);return;}
+ status("Заголовки получены. Проверьте столбцы и способ учёта резервов.");
+}
+function payload(){
+ if(!rev)throw Error("Перечитайте файл.");
+ const cols={};
+ for(const [key,[name]] of Object.entries(fields)){
+  const s=$("f-"+key);
+  if((key==="reserved"&&$("balance").value!=="total")||(key==="unit"&&$("default").value))continue;
+  if(s.value)cols[key]=s.value;
+  else if(["name","price","amount","reserved","unit"].includes(key))throw Error("Выберите поле «"+name+"».");
+ }
+ return {profile:{sheet:$("sheet").value,row:Number($("row").value),fields:cols,balance:$("balance").value,currency:$("currency").value,default_unit:$("default").value||null},revision:rev};
+}
+async function action(fn){
+ if(busy)return;
+ try{const task=fn();setBusy(true);await task;}catch(e){status(e.message,true);}finally{setBusy(false);}
+}
+async function check(){
+ const data=payload();invalidate();
+ const rows=await request("/api/excel/preview",data);
+ const t=document.createElement("table");
+ function line(tag,values){const row=t.insertRow();for(const value of values){const c=document.createElement(tag);c.textContent=value;row.append(c);}}
+ line("th",["Наименование","Цена","Остаток","Резерв","Свободно"]);
+ for(const r of rows){
+  const count=n=>n.toLocaleString("ru-RU")+" "+r.unit;
+  line("td",[r.name,(r.price/100).toLocaleString("ru-RU")+" ₽",count(r.amount),count(r.reserved),count(r.amount-r.reserved)]);
+ }
+ $("sample").replaceChildren(t);checked=JSON.stringify(data);status("Первые строки проверены. Убедитесь, что цены и свободные остатки верны.");
+}
+async function save(reset){
+ const data=reset?{profile:null,revision:rev}:payload();
+ if(!reset&&JSON.stringify(data)!==checked)throw Error("Сначала проверьте строки.");
+ if(reset&&!confirm("Вернуться к стандартным заголовкам? Нестандартный файл не будет принят."))return;
+ status("Проверяем все строки и обновляем склад…");
+ const result=await request("/api/excel",data);await read();status("Склад обновлён. Загружено товаров — "+result.count.toLocaleString("ru-RU")+".");
+}
+$("sheet").onchange=$("read").onclick=()=>action(read);
+$("row").oninput=()=>{rev="";invalidate();status("Перечитайте указанную строку заголовков.");};
+for(const el of document.querySelectorAll("select:not(#sheet)"))el.onchange=()=>{invalidate();status("Настройки изменились. Проверьте строки ещё раз.");};
+$("preview").onclick=()=>action(check);$("apply").onclick=()=>action(()=>save(false));$("reset").onclick=()=>action(()=>save(true));
+$("logout").onclick=async()=>{await request("/api/logout",{});location.replace("/login");};
+action(async()=>{$("user").textContent=(await request("/api/session")).username;await read();});
+</script>
+</html>

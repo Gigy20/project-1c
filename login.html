@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="ru">
+  <link rel="icon" href="data:," />
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Вход · Метраж</title>
+  <style>
+    * { box-sizing: border-box }
+    body {
+      margin: 0;
+      display: grid;
+      min-height: 100vh;
+      min-height: 100svh;
+      place-items: center;
+      padding: 24px;
+      background: #f0f4f9;
+      color: #142a46;
+      font: 16px/1.5 system-ui, sans-serif;
+    }
+    main {
+      display: grid;
+      grid-template-columns: 43% 1fr;
+      width: min(100%, 840px);
+      border-radius: 22px;
+      overflow: hidden;
+      background: white;
+      box-shadow: 0 24px 70px #112c5017, 0 2px 6px #112c500c;
+    }
+    header {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      background: #112941;
+      color: white;
+      padding: 36px;
+      position: relative;
+      overflow: hidden;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; font-size: 26px; font-weight: 720 }
+    .coil { position: absolute; bottom: 76px; left: 0; width: 100% }
+    .caption { color: #c9daeb; font-size: 15px }
+    form { padding: clamp(32px, 5vw, 56px) }
+    h1 { margin: 0 0 28px; font-size: 28px; line-height: 1.2; letter-spacing: -.03em }
+    label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 6px }
+    input, button { font: inherit; border-radius: 9px }
+    input { width: 100%; padding: 11px 13px; border: 1px solid #bdcbdb; color: inherit }
+    input:focus-visible, button:focus-visible { outline: 3px solid #1770b8; outline-offset: 3px }
+    #username { margin-bottom: 18px }
+    .password { position: relative }
+    #password { padding-right: 50px }
+    button { cursor: pointer; border: 0; color: inherit }
+    #show {
+      position: absolute;
+      right: 3px;
+      top: 3px;
+      width: 42px;
+      height: 42px;
+      background: transparent;
+      display: grid;
+      place-items: center;
+    }
+    #show[aria-pressed=false] path:last-child { display: none }
+    #error { color: #ac291b; font-size: 14px; margin-top: 12px }
+    #submit { width: 100%; margin-top: 14px; padding: 12px; background: #ff863f; font-weight: 700 }
+    #submit:hover { background: #ff964e }
+    #submit:disabled { opacity: .7; cursor: wait }
+    p { margin: 20px 0 0; color: #516681; font-size: 14px }
+    @media (max-width: 700px) {
+      body { padding: 14px }
+      main { grid-template-columns: 1fr; max-width: 440px }
+      header { padding: 20px 24px }
+      .coil, .caption { display: none }
+      form { padding: 30px 24px }
+      h1 { font-size: 25px }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="brand">
+        <svg aria-hidden="true" width="36" height="36" viewBox="0 0 36 36"
+             fill="none" stroke="#ff863f" stroke-width="4" stroke-linecap="round">
+          <path d="M4 28V15a11 11 0 0 1 22 0v7a4 4 0 0 1-8 0v-7a3 3 0 0 0-6 0v14M33 8v14a11 11 0 0 1-17 9"/>
+        </svg>
+        Метраж
+      </div>
+      <svg class="coil" aria-hidden="true" viewBox="0 0 360 310" fill="none" stroke="#3b5978" stroke-width="3">
+        <path d="M-5 240H120a90 90 0 1 0-90-90h0a90 90 0 0 0 90 90M120 210a60 60 0 1 0 0-120 60 60 0 1 0 0 120H370"/>
+        <path d="M-5 195H120a45 45 0 1 0 0-90 45 45 0 0 0 0 90H370M120 255a105 105 0 1 1 0-210 105 105 0 0 1 0 210H370"/>
+        <path d="M-5 270H120a120 120 0 1 0 0-240 120 120 0 0 0 0 240H370"/>
+        <path stroke="#ff863f" stroke-width="6" d="M375 225H120a75 75 0 1 1 75-75 30 30 0 0 0 60 0V-10"/>
+      </svg>
+      <div class="caption">Отдел оптовых продаж</div>
+    </header>
+    <form action="/login" method="post">
+      <h1>Вход для сотрудников</h1>
+      <label for="username">Логин</label>
+      <input id="username" name="username" autocomplete="username" autocapitalize="none"
+             spellcheck="false" maxlength="64" required autofocus>
+      <label for="password">Пароль</label>
+      <div class="password">
+        <input id="password" type="password" name="password" autocomplete="current-password"
+               maxlength="256" required>
+        <button id="show" type="button" aria-label="Показать пароль" aria-pressed="false">
+          <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none"
+               stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+            <path d="M2 12Q12-3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/>
+            <path d="M4 4L20 20"/>
+          </svg>
+        </button>
+      </div>
+      <div id="error" role="alert"></div>
+      <noscript>Чтобы войти, включите JavaScript в браузере.</noscript>
+      <button id="submit" type="submit">Войти</button>
+      <p>Если забыли пароль, обратитесь к администратору.</p>
+    </form>
+  </main>
+  <script>
+    const byId = id => document.getElementById(id);
+    const password = byId("password"), show = byId("show"), button = byId("submit");
+    show.onclick = () => {
+      const reveal = password.type === "password";
+      password.type = reveal ? "text" : "password";
+      show.setAttribute("aria-pressed", String(reveal));
+    };
+    document.querySelector("form").onsubmit = async event => {
+      event.preventDefault();
+      const error = byId("error");
+      button.disabled = true;
+      button.textContent = "Проверяем…";
+      error.textContent = "";
+      try {
+        const response = await fetch("/login", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({ username: byId("username").value, password: password.value }),
+        });
+        const result = await response.json();
+        if (!response.ok) {
+          error.textContent = result.detail || "Не удалось войти.";
+          password.select();
+          return;
+        }
+        const next = new URLSearchParams(location.search).get("next");
+        const allowed = ["/", "/manager"];
+        if (result.role === "admin") allowed.push("/excel");
+        location.replace(allowed.includes(next) ? next : "/manager");
+      } catch {
+        error.textContent = "Сервер недоступен. Проверьте подключение и повторите вход.";
+      } finally {
+        button.disabled = false;
+        button.textContent = "Войти";
+      }
+    };
+  </script>
+</body>
+</html>
