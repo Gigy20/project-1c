@@ -168,12 +168,12 @@ def install_simulation(app, folder, port):
         return {"ok": True}
 
 
-def application(folder=ROOT, port=1025):
+def application(folder=ROOT, port=1025, *, seed_excel=True):
     mail = Mail(folder, port)
 
     @asynccontextmanager
     async def lifespan(app):
-        init(folder)
+        init(folder, seed_excel=seed_excel)
         server = Controller(mail, hostname=HOST, port=port, data_size_limit=32768)
         server.start()
         try:

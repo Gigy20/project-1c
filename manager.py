@@ -361,4 +361,7 @@ def install_manager(app: FastAPI, folder):
 
     @app.get("/api/manager/review")
     def review():
-        return _gmail(folder)
+        stats = _gmail(folder)
+        if stand := getattr(app.state, "stand", None):
+            return dict(stats, stand=stand.read())
+        return stats

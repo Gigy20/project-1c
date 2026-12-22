@@ -7,3 +7,4 @@ uv.lock text eol=lf
 n9n/*.md text eol=lf
 Start-N9N.cmd text eol=crlf
 n9n/*.json text eol=lf
+Start-All.cmd text eol=crlf

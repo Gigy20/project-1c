@@ -9,6 +9,7 @@ import socket
 import sqlite3
 import ssl
 import time
+from collections.abc import Callable
 from contextlib import closing, nullcontext
 from dataclasses import dataclass, field
 from email import policy
@@ -155,6 +156,7 @@ class Mailbox:
     review: SpamReview | None = None
     journal: Journal | None = None
     automatic: bool = False
+    report: Callable | None = None
 
     def resume(self, msg, parent):
         if not self.journal:
@@ -226,6 +228,10 @@ def wait_for_mail(box, account, mailbox=None, notify=None):
         if mailbox.journal:
             mailbox.cursor = mailbox.journal.start(validity, mailbox.cursor)
             mailbox.journal.reconcile(box)
+        if mailbox.report:
+            mailbox.report(
+                gmail="Приём включён", event="Отправьте новое тестовое письмо с другого адреса"
+            )
         if mailbox.automatic:
             print("Тестовая служба готова. Автоответы включены.")
         else:
@@ -408,9 +414,9 @@ def supplier(path=None):
     return address(input("Тестовый Gmail поставщика: "))
 
 
-def check_stock(source):
+def check_stock(source, *, seed_excel=True):
     try:
-        init()
+        init(seed_excel=seed_excel)
         if source == "excel":
             snapshot("excel")
             print("Тестовая таблица Excel загружена.")
@@ -447,7 +453,12 @@ def warehouse_watch(source):
     return watching(ROOT, [source]) if source in INTERVAL else nullcontext()
 
 
-def main():
+def progress(args, **values):
+    if report := getattr(args, "report", None):
+        report(**values)
+
+
+def main(argv=None, *, report=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", choices=["onec", "excel", "bitrix", "export"], default="onec")
     mode = parser.add_mutually_exclusive_group()
@@ -473,7 +484,8 @@ def main():
     parser.add_argument("--telegram", action="store_true")
     parser.add_argument("--check-services", action="store_true")
     parser.add_argument("--telegram-only", action="store_true")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    args.report = report
     if args.check_config:
         check_config(args.gemini)
         return
@@ -502,7 +514,7 @@ def main():
         setup(telegram=True, gemini=True, probe=True)
         return
     if not args.reserves:
-        check_stock(args.source)
+        check_stock(args.source, seed_excel=report is None)
     try:
         account = supplier()
     except ValueError:
@@ -515,6 +527,12 @@ def main():
         return
     password = app_password()
     router_key, notify = setup(args.telegram, args.gemini)
+    progress(
+        args,
+        router="Ключ принят" if router_key else "Без ключа",
+        telegram="Тест принят" if notify else "Не подключён",
+        event="Ждите приглашения отправить письмо в окне Start-All",
+    )
     try:
         with warehouse_watch(args.source):
             run_mail(args, account, password, router_key, notify)
@@ -565,9 +583,11 @@ def run_mail(args, account, password, router_key, notify):
         failures = 0
         while True:
             try:
+                progress(args, gmail="Подключение…")
                 print("Подключаюсь к Gmail…")
                 with imaplib.IMAP4_SSL("imap.gmail.com", 993, ssl_context=ctx, timeout=20) as box:
                     box.login(account, password)
+                    progress(args, gmail="Вход выполнен")
                     action = handle_inbox(
                         box, ctx, args, account, password, router_key, notify, journal
                     )
@@ -584,6 +604,7 @@ def run_mail(args, account, password, router_key, notify):
             ) as exc:
                 if not journal or (failures >= 4 and not args.continuous):
                     raise SystemExit("Связь с Gmail прервана. Очередь диалогов сохранена.") from exc
+                progress(args, gmail="Повтор подключения")
                 print("Нет связи с Gmail. Повторяю подключение.")
                 time.sleep(backoff(failures))
                 failures += 1
@@ -613,7 +634,9 @@ def send_decision(dialog, notify, ledger, buyer):
 
 
 def handle_inbox(box, ctx, args, account, password, router_key, notify, journal):
-    mailbox = Mailbox(account, journal=journal, automatic=args.service)
+    mailbox = Mailbox(
+        account, journal=journal, automatic=args.service, report=getattr(args, "report", None)
+    )
     if args.dialog and not args.service:
         print("Учебный резерв требует одобрения. Отправка письма подтверждается отдельно.")
     while True:
@@ -647,6 +670,7 @@ def attempt(result, mailbox, ledger, args, router_key, notify, current, ctx, pas
     except (Retry, Throttled) as exc:
         if not current:
             raise
+        progress(args, event="Обработка отложена. Проверьте очередь в окне Start-All.")
         current.delay(exc)
         return None
     except SnapshotAgeError:
@@ -715,6 +739,7 @@ def process(result, mailbox, ledger, args, router_key, notify, journal, ctx, pas
             journal.finish("review")
             return
     else:
+        progress(args, event="Ответ подготовлен. Проверьте текст в окне Start-All.")
         preview_notice(notify, args, msg, dialog, account, key)
         if not (args.send_once or args.dialog):
             print("Только просмотр. Отправки нет.\n", msg.get_content())
@@ -724,6 +749,7 @@ def process(result, mailbox, ledger, args, router_key, notify, journal, ctx, pas
         )
         decision = send_decision(dialog, notify, ledger, buyer)
         if decision != "send":
+            progress(args, event="Отправка отменена")
             if journal and (decision == "skip" or args.send_once):
                 journal.finish("skipped")
             return decision
@@ -731,7 +757,9 @@ def process(result, mailbox, ledger, args, router_key, notify, journal, ctx, pas
         journal.rate("smtp", 20)
     ledger.verify_quote()
     if not deliver(ctx, account, password, buyer, msg, thread, journal, ledger):
+        progress(args, event="Проверьте статус отправки в консоли и Gmail")
         return
+    progress(args, event="Gmail принял тестовый ответ")
     print("Gmail принял тестовый ответ.")
     if notify:
         notify("Gmail принял тестовый ответ.")
@@ -776,9 +804,9 @@ def deliver(ctx, account, password, buyer, msg, thread, journal, ledger):
     return True
 
 
-if __name__ == "__main__":
+def cli(argv=None, *, report=None):
     try:
-        main()
+        main(argv, report=report)
     except imaplib.IMAP4.error:
         raise SystemExit(
             "Ошибка IMAP. Проверьте адрес Gmail, пароль приложения и доступ к IMAP."
@@ -803,7 +831,14 @@ if __name__ == "__main__":
         raise SystemExit(
             "[Обработка] Ошибка данных при работе с Gmail. Перед повтором проверьте отправленные."
         ) from None
-    except (Exception, KeyboardInterrupt):
+    except Exception:
         raise SystemExit(
             "Тест остановлен. Проверьте ящики, пароль приложения, склад и сеть. До повтора проверьте отправленные."
         ) from None
+
+
+if __name__ == "__main__":
+    try:
+        cli()
+    except KeyboardInterrupt:
+        raise SystemExit("Проверка остановлена. Перед повтором проверьте отправленные.") from None

@@ -365,6 +365,26 @@
     #reserves .panel {
       border-left: 4px solid #ff8247;
     }
+    #stand {
+      margin-bottom: 18px;
+      padding: 16px 18px;
+      background: #fff;
+      border: 1px solid #dfe5ec;
+      border-radius: 12px;
+    }
+    #standServices {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+      gap: 12px;
+    }
+    #standServices strong, #standEvent { display: block; }
+    #standServices strong { color: #20465d; margin-top: 2px; }
+    #standEvent {
+      border-top: 1px solid #e4e9ef;
+      margin-top: 12px;
+      padding: 10px 0 3px;
+      font-weight: 600;
+    }
     #review {
       padding: 12px 0 28px;
       font-size: 13px;
@@ -478,7 +498,7 @@
   <header>
     <nav>
       <span class="logo">Метраж</span>
-      <a href="/">Заявка</a><a href="/manager" aria-current="page">Кабинет</a>
+      <a id="orderPage" href="/">Заявка</a><a href="/manager" aria-current="page">Кабинет</a>
       <a id="excel" href="/excel" hidden>Настройка Excel</a>
       <span class="end" id="username"></span><button id="logout">Выйти</button>
     </nav>
@@ -488,6 +508,11 @@
       <h1>Кабинет менеджера</h1>
       <small class="end" id="updated"></small><button id="refresh">Обновить</button>
     </div>
+    <section id="stand" hidden aria-label="Проверка подключений">
+      <div id="standServices"></div>
+      <span id="standEvent" role="status"></span>
+      <small class="muted">В списке ниже только учебные заявки. Письма Gmail проверяйте и подтверждайте в окне Start-All.</small>
+    </section>
     <div class="tabs">
       <button id="inbox" aria-pressed="true">Заявки</button>
       <button id="holds" aria-pressed="false">Учебные резервы</button>
@@ -922,6 +947,15 @@
           new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
         const stats = await api(root + "review");
         if (id !== ticket) return;
+        if (stats.stand) {
+          const s = stats.stand;
+          $("orderPage").href = "/?source=excel";
+          $("stand").hidden = false;
+          $("standServices").replaceChildren(...[
+            ["Excel", s.excel], ["Gmail", s.gmail], ["Telegram", s.telegram], ["OpenRouter", s.router],
+          ].map(([label, value]) => box("", muted(label), el("strong", "", value))));
+          $("standEvent").textContent = s.event;
+        }
         $("review").textContent =
           stats.read || stats.unavailable
             ? "Локальные журналы Gmail · " +
