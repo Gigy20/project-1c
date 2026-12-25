@@ -49,3 +49,8 @@ Telegram: services.py — уведомления менеджера; monitor.py 
 - monitor.py — отдельный личный монитор OpenRouter: активные ключи, usage/limits, общий баланс, пороговые уведомления и Telegram-команды.
 - services.py — Telegram статусы локального тестового клиента и проверка inference key; Telegram не является обязательной зависимостью Gmail.
 - vps_credentials.py — systemd credential files с ограничением прав и проверкой, что inference key не management/provisioning и имеет положительный остаток. VPS renewal reminders проверяются в N9N, не в monitor.py.
+
+## Уточнение запуска и развёртывания (11.11)
+- Start-All — Windows локальный стенд: bootstrap owner/admin, сайт и локальная почта на loopback, меню offline trial или тестовый Gmail с ручным подтверждением. Не запускает N9N/монитор OpenRouter.
+- Start-Web, Start-Gmail, Start-Check, Start-Reserves, Start-Telegram, Start-N9N — отдельные режимы/процессы; не запускай несколько обработчиков одного Gmail одновременно.
+- deploy/metrazh-mail.service — отдельная Linux systemd unattended установка только для выделенного тестового Gmail и ограниченного OpenRouter key; использует encrypted credentials, без Telegram и резервов.
