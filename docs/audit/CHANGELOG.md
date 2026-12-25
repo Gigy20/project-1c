@@ -38,3 +38,5 @@
 - Сверена топология: main — родитель baseline codex/opt-sales; N9N — parent merge-коммита main. Следующий блок — 13.1.
 
 - 13.1 завершён: повторно проверены auth/session/CSRF/roles, manager API, N9N bearer scopes, node token rotation и company isolation. Найден global auth failure bucket (P2 availability risk) и defense-in-depth gap для request body без Content-Length. Код не менялся; unit tests 195/195 прошли. Следующий 13.2.
+
+- 13.2 завершён статически: проверены почтовый allowlist/DMARC/attachments, AI input whitelist и строгая JSON-схема, plain-text email, Gmail deep links, SMTP uncertain-send recovery, credentials/logging, systemd permissions, n8n workflows и lockfile. Зафиксированы: unbounded mail journal + Dialogue.history (retention/disk growth), conditional POSIX interactive DB permissions, Telegram HTML sink hardening, mutable GitHub Actions tags. Рабочий код не менялся; реальные сервисы и security scanners не запускались. Следующий этап — 14.
