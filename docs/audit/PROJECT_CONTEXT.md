@@ -70,3 +70,7 @@ Telegram: services.py — уведомления менеджера; monitor.py 
 - Baseline 95ac040d969dff701528b7ffac681b8fd6a3ebd7 содержит 110 tracked files. Runtime, N9N, UI, docs, launchers, workflows и 19 test modules распределены по AUDIT_LOG.
 - Главные нерешённые продуктовые пробелы: VPS/API expiry dates, включение и настройка n8n workflows, реальные 1С/Bitrix contract-price/reservation APIs и проверенная изоляция каждой компании.
 - Проверка этапа 11 была статической: тесты, benchmark, BSL, browser UI, внешние сервисы и развёртывание не запускались.
+
+## Статус динамических проверок (12.1)
+- В baseline есть 19 тестовых модулей и Makefile check (ruff, format, ty, unittest), но локальный checkout/runtime в текущем выполнении недоступен, GitHub Actions/commit statuses отсутствуют.
+- Тесты и benchmark не запускались. Следующий шаг — запуск на точном baseline SHA при наличии локального Python 3.12/uv; реальные Gmail/SMTP/Telegram/CRM/платежи не включать.
