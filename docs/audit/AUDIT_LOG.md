@@ -224,3 +224,14 @@
 
 ## Итог этапа 11
 11.1–11.14 завершены как статическое чтение и инвентаризация baseline tree. Этап 11 не является полноценным динамическим тестированием или security certification. Следующий запланированный блок — этап 12: инвентаризация и изолированный запуск тестов при наличии безопасного runtime; после этого этапы 13–15 (надёжность/безопасность, производительность/масштабирование, приоритеты развития).
+
+
+## 12.1 — инвентаризация тестового контура завершена; запуск заблокирован
+- В baseline tree обнаружено 19 test_*.py модулей (перечень в 11.14). Makefile check запускает четыре шага: ruff check ., ruff format --check ., ty check, python -B -m unittest -q. pyproject.toml определяет Python >=3.12; dev group содержит httpx2, ruff и ty. README также описывает `uv run --locked python -m unittest -q` и выборочные тесты.
+- GitHub Actions: в baseline tree нет .github/workflows/*; fetch_commit_workflow_runs для push и pull_request на SHA 95ac040d969dff701528b7ffac681b8fd6a3ebd7 вернул пустые списки; combined commit statuses также пуст. Значит, CI evidence для этого baseline отсутствует.
+- Локальная среда текущего выполнения не содержит checkout репозитория. Попытка git clone через container.exec завершилась DNS/network failure (github.com не разрешается); попытка скачать архив через container.download также не удалась. Содержимое исходников доступно через GitHub read connector, но этот интерфейс не исполняет Python-проект. Не удалось подготовить безопасную локальную копию с зависимостями.
+- Поэтому ruff, ty, unittest, benchmark_catalog.py, check_model.py и любые интеграционные тесты не запускались. Не выдавать ранее описанные тестовые функции или исторические показатели docs/readiness.md за результаты текущего запуска. Никаких внешних систем и тестовых ящиков не подключали.
+- Следующий безопасный шаг при наличии рабочего checkout/runtime: получить точный baseline SHA, выполнить uv sync --locked --python 3.12; затем Makefile check; сохранить stdout/stderr и exit code; отдельно запускать 19 модулей по очереди, чтобы изолировать сбои; после этого benchmark и локальный Ollama только по явному разрешению и при наличии Ollama. Не запускать `--service`, live Gmail, платежи, SSH deployment или реальные Telegram/CRM.
+
+## Статус этапа 12
+12.1 инвентаризация — завершена. 12.2 выполнение unit/static checks — заблокировано отсутствием локального checkout/network/runtime. Не закрывать этап 12 до реального запуска и протокола результатов.
