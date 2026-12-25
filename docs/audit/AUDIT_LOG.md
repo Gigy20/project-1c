@@ -235,3 +235,19 @@
 
 ## Статус этапа 12
 12.1 инвентаризация — завершена. 12.2 выполнение unit/static checks — заблокировано отсутствием локального checkout/network/runtime. Не закрывать этап 12 до реального запуска и протокола результатов.
+
+
+## 12.2 — CI-проверки выполнены успешно
+- Чтобы выполнить тесты без изменения основной ветки и без локального checkout, создана отдельная ветка audit/ci-validation строго от baseline 95ac040d969dff701528b7ffac681b8fd6a3ebd7. В неё добавлен только .github/workflows/audit-ci.yml; runtime исходники не менялись. Workflow запускается только при push/PR в audit/ci-validation. Основная ветка main, N9N, codex/opt-sales и audit/metrazh-context не затронуты этим workflow.
+- GitHub Actions run 51834949585, commit 18d89465b6bcd758e06bd3f19eb34c433af9c529, job 160252162475: conclusion=success. Python 3.12.16; uv 0.14.0; uv sync --locked --all-groups успешно установил 25 пакетов из lockfile.
+- make check выполнен полностью: `ruff check .` — All checks passed; `ruff format --check .` — 70 files already formatted; `ty check` — All checks passed; `python -B -m unittest -q` — Ran 195 tests in 19.354s, OK. Это фактический CI run, а не статическое чтение.
+- В логе присутствуют ожидаемые диагностические сообщения тестов (локальные правила вместо Gemini, mock Gmail/IMAP/SMTP, учебные резервы, синтетические Telegram статусы); тестовые модули используют mock/fake сервисы и временные локальные порты. Тесты не используют реальные почтовые аккаунты или платежи; в workflow не заданы секреты. Внешние интеграции не подключались.
+- Наблюдение по CI-инфраструктуре: setup actions выдали предупреждение о принудительном Node.js 24 runtime для checkout@v4, setup-python@v5 и setup-uv@v6, потому что Node.js 20 устарел. Это предупреждение upstream action runtime, не падение проверок. Позднее закрепить actions на проверенные SHA/обновить версии для supply-chain воспроизводимости.
+- Ограничение: проверен именно baseline код на ветке audit/ci-validation с одним дополнительным workflow-файлом. Тесты не подтверждают внешнюю интеграцию Gmail/OpenRouter/Telegram/CRM, реальный 1С, Windows/macOS поведение, systemd/VPS, browser UI, load/performance или backup/restore.
+- Итог 12.2: все доступные автоматические quality checks и 195 unit tests проходят на Python 3.12.16. Этап 12 закрыт в пределах имеющегося unit/static CI набора; интеграционные и эксплуатационные проверки остаются отдельными задачами.
+
+## Сверка веток на 2026-12-26
+- main: 95dbe912aea6a6134d33465844297d9cdfe9f768. codex/opt-sales: 95ac040d969dff701528b7ffac681b8fd6a3ebd7; этот baseline является следующим коммитом поверх main (его parent SHA — main). В baseline есть отдельный commit Start-All, которого нет в main.
+- N9N: 108ecb87e3ba852a72ee0608aa2c531140d92065; этот коммит является первым parent merge-коммита main. Ветка N9N не изменялась.
+- audit/metrazh-context: 60d7a77cc21383e6e117d39e133d9b9bc2c4062c до новых записей; в ней ведутся только 5 audit docs. audit/ci-validation: создана от baseline, содержит только CI workflow. Не выполнять merge в main или N9N без отдельного согласования.
+- Ветка audit/metrazh-context остаётся отдельной документационной веткой. Следующая точка — этап 13.1: повторная проверка границ доверия, авторизации, сессий, ролей и межкомпанейской изоляции с учётом уже успешных unit tests; не запускать реальные интеграции.
