@@ -25,3 +25,5 @@
 - 11.10 завершён: monitor.py/services.py/vps_credentials.py и три соответствующих тестовых модуля изучены статически. Подтверждённых дефектов не зафиксировано; тесты и внешние API не запускались.
 
 - 11.11 завершён: start_all.py, docs/start-all.md, Windows launchers, pyproject/Makefile и Linux systemd deployment статически изучены; прочитан test_start_all.py (7 сценариев). Подтверждённых дефектов не зафиксировано; тесты и процессы не запускались.
+
+- 11.12 завершён: N9N hub/store/schema/agent/metrics/reports/ship, node/hub systemd, install scripts, docs и 3 workflow JSON изучены статически; test_n9n.py (14 тестов) прочитан. Подтверждённых дефектов не зафиксировано; зафиксированы продуктовые пробелы VPS/API expiry и 24h event delivery window. Никакие сервисы/интеграции не запускались.
