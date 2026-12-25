@@ -29,3 +29,5 @@
 - 11.12 завершён: N9N hub/store/schema/agent/metrics/reports/ship, node/hub systemd, install scripts, docs и 3 workflow JSON изучены статически; test_n9n.py (14 тестов) прочитан. Подтверждённых дефектов не зафиксировано; зафиксированы продуктовые пробелы VPS/API expiry и 24h event delivery window. Никакие сервисы/интеграции не запускались.
 
 - 11.13 завершён: n9n/index.html/app.js/style.css и их API-контракты изучены статически. Небезопасных HTML sinks/XSS по статическому чтению не найдено; UI/доступность улучшения отмечены как низкоприоритетные. Браузерные и n8n тесты не запускались.
+
+- 11.14 завершён: baseline Git tree (110 blobs) сверено с журналом; дополнительные утилиты, UI, документация, агентские инструкции, launchers и все 19 test modules классифицированы. Зафиксированы doc drift, BSL sample atomicity limitation и бинарные/lockfile exclusions. Этап 11 завершён статически; динамические проверки не запускались. Следующий блок — этап 12.
