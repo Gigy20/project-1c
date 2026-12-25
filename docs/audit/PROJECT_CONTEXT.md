@@ -74,3 +74,13 @@ Telegram: services.py — уведомления менеджера; monitor.py 
 ## Статус динамических проверок (12.1)
 - В baseline есть 19 тестовых модулей и Makefile check (ruff, format, ty, unittest), но локальный checkout/runtime в текущем выполнении недоступен, GitHub Actions/commit statuses отсутствуют.
 - Тесты и benchmark не запускались. Следующий шаг — запуск на точном baseline SHA при наличии локального Python 3.12/uv; реальные Gmail/SMTP/Telegram/CRM/платежи не включать.
+
+## Статус динамических проверок (12.2)
+- Создана изолированная ветка audit/ci-validation от точного baseline 95ac040d969dff701528b7ffac681b8fd6a3ebd7; добавлен только workflow .github/workflows/audit-ci.yml.
+- GitHub Actions run 51834949585: Python 3.12.16, uv sync --locked --all-groups, Ruff lint, Ruff format check, ty check — успешно; unittest: 195 тестов, OK.
+- Реальные Gmail/SMTP/OpenRouter/Telegram/CRM/1C/VPS не подключались. main, N9N, codex/opt-sales не менялись.
+
+## Ветки (2026-12-26)
+- main = 95dbe912aea6a6134d33465844297d9cdfe9f768; codex/opt-sales = baseline 95ac040d969dff701528b7ffac681b8fd6a3ebd7 (один commit поверх main, Start-All).
+- N9N = 108ecb87e3ba852a72ee0608aa2c531140d92065, parent merge-коммита main.
+- audit/metrazh-context содержит только аудит-документацию; audit/ci-validation содержит только CI workflow поверх baseline. Не сливать без отдельного согласования.
