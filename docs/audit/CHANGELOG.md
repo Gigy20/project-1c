@@ -23,3 +23,5 @@
 - 11.9 завершён: demo.py/manager.py/auth.py, docs и test_manager/test_auth прочитаны статически. Pending local delivery и global auth rate-limit подтверждены как документированное поведение; подтверждённых дефектов не зафиксировано. Тесты не запускались.
 
 - 11.10 завершён: monitor.py/services.py/vps_credentials.py и три соответствующих тестовых модуля изучены статически. Подтверждённых дефектов не зафиксировано; тесты и внешние API не запускались.
+
+- 11.11 завершён: start_all.py, docs/start-all.md, Windows launchers, pyproject/Makefile и Linux systemd deployment статически изучены; прочитан test_start_all.py (7 сценариев). Подтверждённых дефектов не зафиксировано; тесты и процессы не запускались.
