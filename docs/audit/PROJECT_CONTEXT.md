@@ -91,3 +91,13 @@ Telegram: services.py — уведомления менеджера; monitor.py 
 - N9N separates admin/bot/billing/node bearer scopes; per-company node token digest and code checks reject cross-company pulse, rotation revokes old token. Operator hub is owner control plane, not tenant-facing SaaS.
 - Defense-in-depth gap: hub body middleware trusts Content-Length default 0 and doesn't count streamed bytes if header absent; current Caddy only exposes pulse and caps 8KB. Recommend ASGI streaming cap before any proxy change/public exposure.
 - Unit tests passed (195), but no penetration test or external integrations performed.
+
+## Проверка безопасности почты, ИИ и поставки (13.2)
+- Incoming email: строгая проверка Gmail account, Authentication-Results/DMARC, Message-ID, цепочки, отсутствия вложений и plain-text body. Spam review IMAP readonly/PEEK, уведомляет только о потенциальной заявке; не создаёт автоответ.
+- Prompt injection boundary: модель получает whitelist product vocabulary + parsed numeric/unit tokens, не raw body/address/subject/stock/secrets; strict JSON schema and local deterministic comparison; price/stock remain local. Ambiguous requests go to manager.
+- Outgoing email plain text. Gmail deep links quote account and use numeric thread ID. Telegram workflow has HTML parse_mode, but current event strings are internal fixed statuses plus slug/integer/date values; escape if future user-sourced content is added.
+- SMTP uncertain-send recovery: durable sending state, reconcile Sent by Message-ID, never auto-resend when delivery is ambiguous. Existing 195-test CI covers mocks only.
+- Secrets: encrypted systemd credentials, strict file checks, hidden input, redacted repr and sanitized errors. Production service uses data dir 0700 and UMask 0077. Interactive POSIX mode relies on inherited umask for some data DBs; conditional permissions hardening recommended.
+- P2/P3 retention gap: mail journal jobs/requests/context have no pruning/archival; Dialogue.history unbounded. Disk growth and data retention need explicit policy, coordinate with recovery/backup.
+- Supply chain: uv.lock has 26 pinned registry packages with hashes; install/CI use uv sync --locked. Audit CI actions use mutable major tags, should pin verified SHAs. No CVE feed, secret scanner, SBOM, live integrations or penetration test run.
+- Next stage 14: performance/scaling, with queue/history growth as a key scenario.
