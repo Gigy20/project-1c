@@ -33,3 +33,6 @@
 - 11.14 завершён: baseline Git tree (110 blobs) сверено с журналом; дополнительные утилиты, UI, документация, агентские инструкции, launchers и все 19 test modules классифицированы. Зафиксированы doc drift, BSL sample atomicity limitation и бинарные/lockfile exclusions. Этап 11 завершён статически; динамические проверки не запускались. Следующий блок — этап 12.
 
 - 12.1 завершён: инвентаризированы 19 test modules и Makefile check; GitHub Actions и commit statuses для baseline отсутствуют. 12.2 заблокирован: checkout/runtime недоступны, сетевой clone/download не удался. Тесты не запускались.
+
+- 12.2 завершён успешно: создана ветка audit/ci-validation от baseline и добавлен изолированный GitHub Actions workflow. Run 51834949585: Python 3.12.16, Ruff lint/format, ty — success; 195 unittest пройдены. Внешние сервисы не подключались. Ветки main/N9N/codex/opt-sales не менялись.
+- Сверена топология: main — родитель baseline codex/opt-sales; N9N — parent merge-коммита main. Следующий блок — 13.1.
