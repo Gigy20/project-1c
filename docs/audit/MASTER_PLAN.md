@@ -10,8 +10,8 @@
 - 11.1 quantities.py, order_text.py, options.py — прочитаны полностью.
 - 11.2 quotes.py, demo_goods.py — статическое чтение завершено; гипотезы Q1–Q4 в AUDIT_LOG.
 - 11.3 sources.py, import_1c.py — статическое чтение завершено; Q1 закрыт инвариантом Item, Q2 оставлен как бизнес-пограничный сценарий.
-- 11.4 catalog.py, excel_map.py — следующий
-- 11.5 reservations.py, stock.py
+- 11.4 catalog.py, excel_map.py — статическое чтение завершено; архитектура индекса и профиля описана в AUDIT_LOG.
+- 11.5 reservations.py, stock.py — следующий
 - 11.6 mail_queue.py, spam_review.py
 - 11.7 dialogue.py, gemini.py
 - 11.8 gmail_test.py
