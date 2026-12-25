@@ -8,8 +8,8 @@
 10. Интеграции — статическое исследование, отчёт имеется.
 11. Построчный аудит — в работе.
 - 11.1 quantities.py, order_text.py, options.py — прочитаны полностью.
-- 11.2 quotes.py, demo_goods.py — следующий.
-- 11.3 sources.py, import_1c.py
+- 11.2 quotes.py, demo_goods.py — статическое чтение завершено; гипотезы Q1–Q4 в AUDIT_LOG.
+- 11.3 sources.py, import_1c.py — следующий.
 - 11.4 catalog.py, excel_map.py
 - 11.5 reservations.py, stock.py
 - 11.6 mail_queue.py, spam_review.py
