@@ -16,8 +16,8 @@
 - 11.7 dialogue.py, gemini.py — статическое чтение завершено; состояние диалога, строгая структурированная проверка ИИ и fallback описаны в AUDIT_LOG.
 - 11.8 gmail_test.py — статическое чтение завершено; IMAP/SMTP, режимы, контроль отправки и recovery описаны в AUDIT_LOG.
 - 11.9 demo.py, manager.py, auth.py — статическое чтение завершено; локальная почта/панель/роли/сессии описаны в AUDIT_LOG.
-- 11.10 monitor.py, services.py, vps_credentials.py — следующий
-- 11.11 start_all.py, запуск и развёртывание
+- 11.10 monitor.py, services.py, vps_credentials.py — статическое чтение завершено; OpenRouter monitor, Telegram binding и systemd credentials описаны в AUDIT_LOG.
+- 11.11 start_all.py, запуск и развёртывание — следующий
 - 11.12 N9N и агент
 - 11.13 HTML/CSS/JS/n8n
 - 11.14 Сверка полного дерева файлов с журналом, дополнительные файлы и исключения.
