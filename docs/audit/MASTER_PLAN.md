@@ -19,8 +19,8 @@
 - 11.10 monitor.py, services.py, vps_credentials.py — статическое чтение завершено; OpenRouter monitor, Telegram binding и systemd credentials описаны в AUDIT_LOG.
 - 11.11 start_all.py, запуск и развёртывание — статическое чтение завершено; локальные, Windows и systemd entrypoints описаны в AUDIT_LOG.
 - 11.12 N9N и агент — статическое чтение завершено; hub/store/schema/agent/metrics/reports/ship, systemd и workflows описаны в AUDIT_LOG. VPS/API expiry dates не реализованы в текущей схеме; уведомления требуют включённых workflows.
-- 11.13 HTML/CSS/JS/n8n — следующий
-- 11.14 Сверка полного дерева файлов с журналом, дополнительные файлы и исключения.
+- 11.13 HTML/CSS/JS/n8n — статическое чтение завершено; operator UI, API bindings, DOM safety и workflow presentation описаны в AUDIT_LOG.
+- 11.14 Сверка полного дерева файлов с журналом, дополнительные файлы и исключения — следующий.
 12. Тесты: инвентаризация, запуск в изолированной среде при наличии доступа, протокол результатов.
 13. Надёжность и безопасность.
 14. Производительность и масштабирование.
