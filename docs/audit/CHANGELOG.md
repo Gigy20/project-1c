@@ -36,3 +36,5 @@
 
 - 12.2 завершён успешно: создана ветка audit/ci-validation от baseline и добавлен изолированный GitHub Actions workflow. Run 51834949585: Python 3.12.16, Ruff lint/format, ty — success; 195 unittest пройдены. Внешние сервисы не подключались. Ветки main/N9N/codex/opt-sales не менялись.
 - Сверена топология: main — родитель baseline codex/opt-sales; N9N — parent merge-коммита main. Следующий блок — 13.1.
+
+- 13.1 завершён: повторно проверены auth/session/CSRF/roles, manager API, N9N bearer scopes, node token rotation и company isolation. Найден global auth failure bucket (P2 availability risk) и defense-in-depth gap для request body без Content-Length. Код не менялся; unit tests 195/195 прошли. Следующий 13.2.
