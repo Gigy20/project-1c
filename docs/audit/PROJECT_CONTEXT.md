@@ -65,3 +65,8 @@ Telegram: services.py — уведомления менеджера; monitor.py 
 - N9N UI — локальная operator console: компании, статусы узлов, подписки, ручной учёт платежа, ZIP-профиль и ротация ключа. API защищён отдельным admin bearer key.
 - В браузере ключ хранится только в памяти вкладки; пользовательские значения выводятся через textContent, небезопасных HTML sinks в app.js не найдено.
 - UI не управляет включением n8n workflows; workflow activation и настройка credentials — отдельная ручная операция.
+
+## Сверка полного дерева (11.14)
+- Baseline 95ac040d969dff701528b7ffac681b8fd6a3ebd7 содержит 110 tracked files. Runtime, N9N, UI, docs, launchers, workflows и 19 test modules распределены по AUDIT_LOG.
+- Главные нерешённые продуктовые пробелы: VPS/API expiry dates, включение и настройка n8n workflows, реальные 1С/Bitrix contract-price/reservation APIs и проверенная изоляция каждой компании.
+- Проверка этапа 11 была статической: тесты, benchmark, BSL, browser UI, внешние сервисы и развёртывание не запускались.
