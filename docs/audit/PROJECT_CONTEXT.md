@@ -84,3 +84,10 @@ Telegram: services.py — уведомления менеджера; monitor.py 
 - main = 95dbe912aea6a6134d33465844297d9cdfe9f768; codex/opt-sales = baseline 95ac040d969dff701528b7ffac681b8fd6a3ebd7 (один commit поверх main, Start-All).
 - N9N = 108ecb87e3ba852a72ee0608aa2c531140d92065, parent merge-коммита main.
 - audit/metrazh-context содержит только аудит-документацию; audit/ci-validation содержит только CI workflow поверх baseline. Не сливать без отдельного согласования.
+
+## Проверка доверенных границ и авторизации (13.1)
+- Локальный стенд: scrypt passwords, random hashed session tokens, 8h HttpOnly/SameSite cookies, CSRF Origin/X-Metrazh check, CSP and localhost-only binding. Manager/admin scopes enforced by middleware.
+- Подтверждённый риск доступности: login failures counted globally, not per username/IP; 8 bad attempts can lock all users for 5 minutes. App currently loopback-only. P2, recommended per-account/per-client buckets; no code changed.
+- N9N separates admin/bot/billing/node bearer scopes; per-company node token digest and code checks reject cross-company pulse, rotation revokes old token. Operator hub is owner control plane, not tenant-facing SaaS.
+- Defense-in-depth gap: hub body middleware trusts Content-Length default 0 and doesn't count streamed bytes if header absent; current Caddy only exposes pulse and caps 8KB. Recommend ASGI streaming cap before any proxy change/public exposure.
+- Unit tests passed (195), but no penetration test or external integrations performed.
